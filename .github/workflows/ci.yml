@@ -83,14 +83,14 @@ jobs:
             --validate build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3
 
   plugin-macos:
-    name: Plugin build + pluginval (macOS arm64)
-    runs-on: macos-latest   # Apple Silicon (arm64)
+    name: Plugin build + pluginval (macOS universal)
+    runs-on: macos-latest   # Apple Silicon runner; builds a universal (arm64 + x86_64) binary
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
         run: brew install ninja || true
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build
         run: cmake --build build
       - name: Unit tests
@@ -109,11 +109,18 @@ jobs:
           cp -R build/plugin/MICtoMIDI_artefacts/Release/AU/MICtoMIDI.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           $PV --strictness-level 10 --validate-in-process --validate ~/Library/Audio/Plug-Ins/Components/MICtoMIDI.component
+      - name: Check universal binaries
+        run: |
+          cd build/plugin/MICtoMIDI_artefacts/Release
+          for f in VST3/MICtoMIDI.vst3/Contents/MacOS/MICtoMIDI AU/MICtoMIDI.component/Contents/MacOS/MICtoMIDI Standalone/MICtoMIDI.app/Contents/MacOS/MICtoMIDI; do
+            echo "$f: $(lipo -archs "$f")"
+            lipo -archs "$f" | grep -q x86_64 && lipo -archs "$f" | grep -q arm64
+          done
       - name: Package unsigned build
         run: |
           cd build/plugin/MICtoMIDI_artefacts/Release
-          zip -qry "$GITHUB_WORKSPACE/MICtoMIDI-macOS-arm64-unsigned.zip" VST3 AU Standalone
+          zip -qry "$GITHUB_WORKSPACE/MICtoMIDI-macOS-universal-unsigned.zip" VST3 AU Standalone
       - uses: actions/upload-artifact@v4
         with:
-          name: MICtoMIDI-macOS-arm64-unsigned
-          path: MICtoMIDI-macOS-arm64-unsigned.zip
+          name: MICtoMIDI-macOS-universal-unsigned
+          path: MICtoMIDI-macOS-universal-unsigned.zip

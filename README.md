@@ -72,7 +72,7 @@ cmake -S . -B build-core -G Ninja -DM2M_BUILD_PLUGIN=OFF
 cmake --build build-core && ctest --test-dir build-core
 ```
 
-macOS (Apple Silicon): add `-DCMAKE_OSX_ARCHITECTURES=arm64`. To install into
+macOS: add `-DCMAKE_OSX_ARCHITECTURES=arm64` (Apple Silicon only, faster to build) or `"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"` (universal, as CI does). To install into
 your user plug-in folders after building, add `-DM2M_COPY_PLUGIN_AFTER_BUILD=ON`.
 
 Linux needs the JUCE system packages:
@@ -90,3 +90,9 @@ build/tools/plugin-smoke-test/m2m_plugin_smoke_test_artefacts/Release/m2m_plugin
 # Renders the editor (both modes, default and minimum size) to PNG files
 build/tools/plugin-smoke-test/m2m_ui_snapshot_artefacts/Release/m2m_ui_snapshot /tmp/m2m-ui
 ```
+
+## License
+
+MICtoMIDI is licensed under the GNU Affero General Public License v3.0 or later
+(see [LICENSE](LICENSE)). It is built with [JUCE](https://juce.com), used here
+under JUCE's AGPLv3 option.

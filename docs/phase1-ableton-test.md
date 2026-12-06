@@ -23,7 +23,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURE
 cmake --build build
 ```
 
-…or download the `MICtoMIDI-macOS-arm64-unsigned` artifact from the latest CI run
+…or download the `MICtoMIDI-macOS-universal-unsigned` artifact from the latest CI run
 on GitHub (Actions tab → CI → the run → Artifacts).
 
 Install:
