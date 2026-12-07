@@ -25,6 +25,11 @@ See [PLAN.md](PLAN.md) for the full design and roadmap.
 - Accuracy is measured on every change by an offline harness (`m2m-cli`) with
   44 synthetic scenarios (26 melody, 17 beatbox, 1 trigger) and a CI regression gate; see [docs/m2m-cli.md](docs/m2m-cli.md).
 
+- **Record take:** one click records what MICtoMIDI hears and the MIDI it
+  sends to `~/Music/MICtoMIDI Takes/`, to send in when something goes wrong;
+  `m2m-cli take` replays a take exactly and `m2m-cli corpus` turns corrected
+  takes into a regression gate (`tests/corpus/takes/`).
+
 On a real Mac the standalone app works with Ableton Live and is the
 recommended way to use it for now (the VST3 did not appear in Live in the
 first test; under investigation). Manual checklist:
@@ -52,8 +57,10 @@ core/                 JUCE-free DSP + MIDI library (all analysis logic lives her
 plugin/               JUCE plugin: VST3, AU (macOS) and Standalone
 tools/plugin-smoke-test/  loads the built VST3 in a host and checks melody/beatbox MIDI,
                       mode switching, latency and state; also m2m_ui_snapshot
-                      (renders the editor to PNG with synthetic input)
-tests/                Catch2 unit tests for core/
+                      (renders the editor to PNG with synthetic input) and
+                      m2m_take_test (records takes through the plugin code)
+tests/                Catch2 unit tests for core/, test harness, baselines,
+                      tests/corpus/takes/ (real takes as regression tests)
 ```
 
 ## Build

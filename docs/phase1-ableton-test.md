@@ -176,5 +176,22 @@ Please send:
 - Live version, macOS version, Mac model, audio interface and buffer size.
 - Every box that failed, with what you saw (a screenshot of the MICtoMIDI window helps).
 - The numbers written above (wrong-drum counts, latency measurements, ratings).
-- If you can: a short WAV of your voice for anything that went badly (a
-  melody it tracked wrong, a beat it misclassified). These become test cases.
+- For anything that went badly (a melody it tracked wrong, a beat it
+  misclassified): a **take** of it (see below). These become test cases.
+
+### Send us a take
+
+1. Click **Record take** in the MICtoMIDI window (red dot, top). It turns
+   red and counts up; it stops by itself after 5 minutes.
+2. Sing or beatbox the thing that goes wrong (10–30 seconds is plenty).
+3. Click it again to stop. A panel says **Saved take: …**.
+4. Click **Add note…**, write what you sang and what went wrong, **Save note**.
+5. Click **Show in Finder**, right-click the folder → **Compress**, and attach
+   the zip to a GitHub issue (drag it in) or send a cloud link.
+
+Takes are in *Music → MICtoMIDI Takes*. Please also check:
+
+- [ ] Record take works in the standalone app (takes appear in Music → MICtoMIDI Takes).
+- [ ] Record take works in the plugin inside Live.
+- [ ] **Show in Finder** opens Finder with the take folder selected.
+- [ ] The saved take's `take.wav` plays back your voice.

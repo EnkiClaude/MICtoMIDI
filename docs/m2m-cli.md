@@ -100,6 +100,61 @@ m2m-cli eval --mode <mode> [--scenarios a,b,c|all|all-melody|all-beatbox|all-tri
 - `--baseline`: compares against a stored baseline; exits **4** if any gate
   fails, printing each regression.
 
+### `take` — replay a recorded take
+
+```
+m2m-cli take <take-folder> [--report r.json] [--expect-identical]
+             [--write-truth [--force]] [--tolerance-ms T] [--block N]
+```
+
+Replays `take.wav` from a take folder (written by the plugin's **Record
+take** button, see "Takes" below) through the engine with the take's own
+settings and writes `replay.mid` into the folder.
+
+- Settings: every plugin parameter in `take.json` goes through the same
+  mapping the plugin uses (`m2m::params::toMelodyParams` /
+  `toBeatboxParams` in `core/include/m2m/params/PluginParams.h`); the beatbox
+  calibration is loaded. Parameter changes and mode switches during the take
+  (`paramChanges`) and bypass flushes (`flushes`) are replayed at their
+  sample positions, a mode switch flushing and resetting the engines as the
+  plugin does. Block size: the take's (`--block` overrides; the output does
+  not depend on it). No flush at the end: notes held when the take stopped
+  stay open, as in `detected.mid`. `--set` is not accepted.
+- Compares the replay with what the plugin sent: sample-exact against
+  `detected_events.csv`, and within one MIDI tick against `detected.mid`.
+  Differences are listed event by event. `--expect-identical` exits **5** if
+  they differ (the offline engine does not reproduce what the user heard:
+  the engine changed since the take was recorded, or samples were dropped
+  while recording).
+- `--write-truth`: writes `truth.json` pre-filled from the detected MIDI
+  (melody: notes with onset/offset; beatbox: hits with offset = onset) as a
+  starting point for hand-correction (see `tests/corpus/takes/README.md`).
+  Refuses to overwrite an existing `truth.json` without `--force`.
+- If `truth.json` exists (and `--write-truth` is not given), the replay is
+  scored against it with the same metrics as `run`/`eval`.
+- `--report`: JSON with the comparison (`identical`, `identicalSampleExact`,
+  `identicalMidiFile`, the diffs), the replayed notes and, with a truth,
+  `metrics` / `onsetOnly`.
+
+### `corpus` — gate a directory of takes
+
+```
+m2m-cli corpus <dir> [--baseline b.json] [--write-baseline b.json]
+               [--report r.json] [--tolerance-ms T]
+```
+
+Replays every sub-folder of `<dir>` that has both `take.json` and
+`truth.json` (sorted by name) and scores it against its truth, printing a
+table like `eval`. Baselines have the `eval` format with `"mode": "corpus"`,
+one entry per take folder name; `--baseline` gates exactly like `eval`
+(exit **4** on a regression; `--tolerance-ms` defaults to the baseline's),
+`--write-baseline` stores the current metrics (keeping the tolerance,
+limits and `knownLimitation` notes of `--baseline` if given). Takes without
+a baseline entry and baseline entries without a take are reported, not
+gated. The committed corpus is `tests/corpus/takes/` with
+`tests/baselines/corpus.json`; ctest (`m2m_cli_gate_corpus`) and CI run it
+only when the corpus has at least one take.
+
 ### Exit codes
 
 | code | meaning |
@@ -109,6 +164,7 @@ m2m-cli eval --mode <mode> [--scenarios a,b,c|all|all-melody|all-beatbox|all-tri
 | 2 | usage error (bad option, unknown mode or scenario) |
 | 3 | the mode's engine is not available in this build |
 | 4 | metric regression against `--baseline` |
+| 5 | `take --expect-identical`: the replay differs from the detected MIDI |
 
 ## Engines
 
@@ -117,7 +173,10 @@ Engines are created in exactly one place, `tools/m2m-cli/EngineFactory.cpp`
 `MelodyParams` / `BeatboxParams`. `trigger` is the Phase 1
 `LevelTriggerEngine` (note 60, -30 dBFS threshold); `melody` is
 `MelodyEngine`, `beatbox` is `BeatboxEngine`, both with default parameters
-unless overridden.
+unless overridden. The exception is `take`/`corpus`, which replay the
+plugin's processing (`replayTake` in `tests/support/src/Take.cpp`) and
+configure the engines from plugin parameter values with the shared
+`m2m::params` mapping instead of `--set` keys.
 
 ### Detector choice (melody)
 
@@ -409,6 +468,50 @@ intended improvement, re-create the baseline with
 `eval --mode M --baseline tests/baselines/M.json --write-baseline tests/baselines/M.json`
 (keeps tolerance, limits and known-limitation notes) and commit it with the
 change.
+
+### Takes (Record take)
+
+The plugin and standalone app's **Record take** button writes one folder
+per take to `~/Music/MICtoMIDI Takes/<YYYY-MM-DD_HH-MM-SS>_<mode>/`
+(`juce::File::userMusicDirectory`; `-2`, `-3` … is appended if the name
+exists):
+
+| file | contents |
+|------|----------|
+| `take.wav` | mono 32-bit float WAV at the session sample rate: the analysis input exactly as the engine saw it (inputs summed to mono, after input gain) |
+| `detected.mid` | every MIDI event the plugin sent during the take, format 1, 120 bpm, 960 ppq |
+| `detected_events.csv` | the same events with exact sample positions: `sample,type,channel,note,velocity` (`type` = `on`/`off`) |
+| `take.json` | metadata (below) |
+| `README.txt` | "Describe what you sang and what went wrong in take.json → notes, then zip this folder and send it." |
+| `replay.mid`, `truth.json` | written later by `m2m-cli take` |
+
+`take.json`:
+
+```json
+{
+  "format": "mictomidi-take", "version": 1,
+  "notes": "",                                   // the user's description (Add note…)
+  "app": { "name": "MICtoMIDI", "version": "0.1.0", "pluginFormat": "Standalone" },  // or "VST3", "AU"
+  "created": "2026-12-07T10:15:02.123Z",
+  "mode": "melody", "modeAtStop": "melody",
+  "sampleRate": 48000.0, "blockSize": 512, "latencySamples": 1037,
+  "numSamples": 187200, "durationSec": 3.9,
+  "droppedSamples": 0, "droppedEvents": 0, "midiEvents": 12,
+  "audio": { "file": "take.wav", ... }, "midi": { "file": "detected.mid", "events": "detected_events.csv", ... },
+  "parameters": { "mode": 0.0, "input_gain": 0.0, "mel_min_hz": 80.0, ... },   // every parameter at the start
+  "calibration": "...",                          // beatbox calibration string, "" if none
+  "paramChanges": [ { "sample": 96000, "timeSec": 2.0, "id": "mel_transpose", "value": 2.0 } ],
+  "flushes": [ 144000 ]                          // bypass flushes (sample positions)
+}
+```
+
+Sample positions count from the first sample of `take.wav`. Starting a take
+flushes held notes and resets the engines (the flush is sent before the take
+begins and is not part of it), so the replay starts from the same state as
+the plugin. Parameter values are the plugin's real values (dB, Hz, ms,
+choice index, 0/1). If the recorder's buffers overflowed (`droppedSamples` >
+0: the writer thread stalled for more than ~4 s) the missing audio is
+silence in `take.wav` and the replay is not expected to match.
 
 ### Report (`--report`)
 

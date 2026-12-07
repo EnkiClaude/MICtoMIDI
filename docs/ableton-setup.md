@@ -134,6 +134,30 @@ around average sounds. Calibration teaches it *your* sounds:
 Calibration is saved with your Live set. **Export…** writes it to a file
 so you can load it into another project with **Import…**.
 
+## Send us a take (when something goes wrong)
+
+When MICtoMIDI gets something wrong, a recording of it is the most useful
+thing you can send: it becomes a permanent test that every future version
+is checked against.
+
+1. Click **Record take** (top of the window, red dot). It turns red and
+   counts up (`REC 0:12 / 5:00`); it stops by itself after 5 minutes.
+2. Sing or beatbox the thing that goes wrong. A short take (10–30 seconds)
+   of just that part is best.
+3. Click it again to stop. A panel says **Saved take: …**.
+4. Click **Add note…** and write what you sang and what went wrong
+   ("sang C-D-E, the D came out as two notes"), then **Save note**.
+5. Click **Show in Finder**, right-click the selected folder →
+   **Compress**, and send the zip: drag it into a GitHub issue, or share it
+   with a cloud link (iCloud Drive, Dropbox, Google Drive).
+
+Takes are saved in your **Music** folder under **MICtoMIDI Takes** (hover
+over the Record take button to see the full path). Each take holds what
+MICtoMIDI heard (after the input gain), the MIDI it sent and all your
+settings, so we can replay exactly what happened. Starting a take releases
+any note that is still sounding. It works in the standalone app and in the
+plugin.
+
 ## Latency
 
 The header shows how long MICtoMIDI waits before it can decide on a note
