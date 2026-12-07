@@ -34,6 +34,13 @@ jobs:
         run: build/tools/m2m-cli/m2m-cli eval --mode melody --scenarios all-melody --set follow=lock --tolerance-ms 100 --baseline tests/baselines/melody_lock.json --report build/m2m-eval-melody-lock.json
       - name: Beatbox regression gate
         run: build/tools/m2m-cli/m2m-cli eval --mode beatbox --scenarios all-beatbox --baseline tests/baselines/beatbox.json --report build/m2m-eval-beatbox.json
+      - name: Real-take corpus gate (only when tests/corpus/takes has takes)
+        run: |
+          if ls tests/corpus/takes/*/truth.json >/dev/null 2>&1; then
+            build/tools/m2m-cli/m2m-cli corpus tests/corpus/takes --baseline tests/baselines/corpus.json --report build/m2m-eval-corpus.json
+          else
+            echo "tests/corpus/takes has no takes with truth.json yet: skipped"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

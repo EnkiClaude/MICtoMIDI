@@ -13,6 +13,7 @@
 #include "m2m/beatbox/BeatboxEngine.h"
 #include "m2m/melody/MelodyEngine.h"
 #include "m2m/melody/Stability.h"
+#include "m2m/params/PluginParams.h"
 #include "m2m/test/Drums.h"
 #include "m2m/test/Scenarios.h"
 
@@ -257,6 +258,27 @@ int main()
     {
         melodyChecks (sr);
         beatboxChecks (sr);
+    }
+
+    // The shared parameter mapping runs on the audio thread (plugin
+    // ParamCache::fill on every parameter change).
+    {
+        m2m::params::PluginParamValues v;
+        v.melManual = 0.0f;
+        v.melStability = 0.8f;
+        v.mode = 1.0f;
+        m2m::MelodyParams mp;
+        m2m::BeatboxParams bp;
+        expectNoAllocation ("params::toMelodyParams / toBeatboxParams / modeOf / fieldAt", [&]
+        {
+            mp = m2m::params::toMelodyParams (v);
+            bp = m2m::params::toBeatboxParams (v);
+            const auto copy = v;
+            if (m2m::params::modeOf (copy) != m2m::params::Mode::Beatbox || m2m::params::fieldAt (v, 3) == nullptr)
+                ++failures;
+        });
+        if (mp.changeHysteresisCents <= 0.0f || bp.mapping.channel != 10)
+            ++failures;
     }
 
     // The counter itself must see an allocation.

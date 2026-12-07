@@ -26,6 +26,20 @@ if(M2M_BUILD_TESTS)
     add_test(NAME m2m_cli_gate_melody_lock
              COMMAND m2m-cli eval --mode melody --set follow=lock --tolerance-ms 100
                      --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody_lock.json)
+    # Real-take corpus gate (tests/corpus/takes/README.md): only when at
+    # least one take has a truth.json, so an empty corpus keeps CI green.
+    file(GLOB M2M_CORPUS_TRUTHS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/corpus/takes/*/truth.json")
+    if(M2M_CORPUS_TRUTHS)
+        set(M2M_CORPUS_BASELINE "${PROJECT_SOURCE_DIR}/tests/baselines/corpus.json")
+        if(EXISTS "${M2M_CORPUS_BASELINE}")
+            add_test(NAME m2m_cli_gate_corpus
+                     COMMAND m2m-cli corpus ${PROJECT_SOURCE_DIR}/tests/corpus/takes --baseline ${M2M_CORPUS_BASELINE})
+        else()
+            message(WARNING "tests/corpus/takes has takes but no tests/baselines/corpus.json: "
+                            "running the corpus without a gate (see tests/corpus/takes/README.md)")
+            add_test(NAME m2m_cli_gate_corpus COMMAND m2m-cli corpus ${PROJECT_SOURCE_DIR}/tests/corpus/takes)
+        endif()
+    endif()
     add_test(NAME m2m_cli_gate_beatbox
              COMMAND m2m-cli eval --mode beatbox --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/beatbox.json)
 endif()
