@@ -20,7 +20,24 @@ private:
     juce::Colour accent = colours::melody;
 };
 
-/** Title, mode switch, meter + input gain, latency, notes-sent and status. */
+/** "Record take" toggle: red dot + text when idle; solid red with a stop
+    square and the elapsed / maximum time while recording. */
+class RecordButton final : public juce::Button
+{
+public:
+    RecordButton();
+
+    enum class State { idle, recording, saving };
+    void setState (State s, double elapsedSec, double maxSec);
+
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+
+private:
+    State state = State::idle;
+    double elapsed = 0.0, maximum = 300.0;
+};
+
+/** Title, mode switch, Record take, meter + input gain, latency, notes-sent and status. */
 class HeaderBar final : public juce::Component
 {
 public:
@@ -35,7 +52,15 @@ public:
         int notesSent = 0;
         juce::String status;
         bool statusOk = true;
+
+        RecordButton::State take = RecordButton::State::idle;
+        double takeElapsedSec = 0.0, takeMaxSec = 300.0;
     };
+
+    /** Called when the Record take button is clicked. */
+    std::function<void()> onRecordClicked;
+    void setRecordTooltip (const juce::String& text) { recordButton.setTooltip (text); }
+    juce::Button& getRecordButton() noexcept { return recordButton; }
 
     void update (const Info& info);
 
@@ -46,6 +71,7 @@ public:
 
 private:
     juce::TextButton melodyButton { "Melody" }, beatboxButton { "Beatbox" };
+    RecordButton recordButton;
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
 
     InputMeter meter;

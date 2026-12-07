@@ -6,6 +6,7 @@
 #include "ui/BeatboxPage.h"
 #include "ui/HeaderBar.h"
 #include "ui/MelodyPage.h"
+#include "ui/TakePanel.h"
 #include "ui/Theme.h"
 
 /** Main window: header (mode switch, meter, latency, status), the Melody or
@@ -26,6 +27,8 @@ public:
 private:
     void timerCallback() override;
     void showPage (m2m::params::Mode m);
+    void toggleTake();
+    void layoutTakePanel();
 
     m2m::ui::LookAndFeel lookAndFeel;
     MicToMidiProcessor& processor;
@@ -34,6 +37,7 @@ private:
     m2m::ui::MelodyPage melodyPage;
     m2m::ui::BeatboxPage beatboxPage;
     juce::Label footer;
+    m2m::ui::TakePanel takePanel;
     juce::TooltipWindow tooltips { this, 600 };
 
     std::int64_t lastSamplePos = 0;

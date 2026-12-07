@@ -20,6 +20,21 @@ MicToMidiEditor::MicToMidiEditor (MicToMidiProcessor& p)
                     juce::dontSendNotification);
     addAndMakeVisible (footer);
 
+    // Record take.
+    header.onRecordClicked = [this] { toggleTake(); };
+    header.setRecordTooltip ("Record what MICtoMIDI hears and the MIDI it sends (up to "
+                             + juce::String ((int) (processor.getTakeRecorder().getMaxSeconds() / 60.0))
+                             + " min), to send us when something goes wrong. Saved in "
+                             + processor.getTakeRecorder().getTakesRoot().getFullPathName());
+    takePanel.writeNote = [] (const juce::File& folder, const juce::String& note)
+    {
+        juce::String err;
+        m2m::TakeRecorder::writeNote (folder, note, err);
+        return err;
+    };
+    takePanel.onLayoutChanged = [this] { layoutTakePanel(); };
+    addChildComponent (takePanel);
+
     // After the children exist, so they all receive lookAndFeelChanged().
     setLookAndFeel (&lookAndFeel);
 
@@ -50,6 +65,31 @@ void MicToMidiEditor::resized()
     footer.setBounds (r.removeFromBottom (22).reduced (16, 0));
     melodyPage.setBounds (r);
     beatboxPage.setBounds (r);
+    layoutTakePanel();
+}
+
+void MicToMidiEditor::layoutTakePanel()
+{
+    // Bottom right, over the page, just above the footer.
+    const int w = juce::jmin (ui::TakePanel::preferredWidth, getWidth() - 32);
+    const int h = takePanel.getPreferredHeight();
+    takePanel.setBounds (getWidth() - 16 - w, getHeight() - 22 - 10 - h, w, h);
+    takePanel.toFront (false);
+}
+
+void MicToMidiEditor::toggleTake()
+{
+    auto& rec = processor.getTakeRecorder();
+    if (rec.isActive())
+    {
+        processor.stopTake();
+        return;
+    }
+    juce::String error;
+    if (processor.startTake (error))
+        takePanel.dismiss();
+    else
+        takePanel.showError (error);
 }
 
 void MicToMidiEditor::showPage (Mode m)
@@ -110,6 +150,28 @@ void MicToMidiEditor::timerCallback()
     if (processor.isCalibrating())
     {
         info.status = "Calibrating: no MIDI is sent";
+        info.statusOk = false;
+    }
+    // Record take.
+    auto& rec = processor.getTakeRecorder();
+    m2m::TakeRecorder::Result result;
+    if (rec.popFinished (result))
+    {
+        if (result.ok)
+            takePanel.showSaved (result.folder);
+        else
+            takePanel.showError (result.error);
+    }
+    info.takeMaxSec = rec.getMaxSeconds();
+    if (rec.isSaving())
+    {
+        info.take = ui::RecordButton::State::saving;
+    }
+    else if (rec.isActive())
+    {
+        info.take = ui::RecordButton::State::recording;
+        info.takeElapsedSec = rec.elapsedSeconds();
+        info.status = "Recording take";
         info.statusOk = false;
     }
     header.update (info);

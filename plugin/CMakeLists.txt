@@ -34,7 +34,8 @@ target_sources(MICtoMIDI PRIVATE
     Source/ui/Controls.cpp
     Source/ui/HeaderBar.cpp
     Source/ui/MelodyPage.cpp
-    Source/ui/BeatboxPage.cpp)
+    Source/ui/BeatboxPage.cpp
+    Source/ui/TakePanel.cpp)
 
 target_compile_definitions(MICtoMIDI PUBLIC
     JUCE_WEB_BROWSER=0

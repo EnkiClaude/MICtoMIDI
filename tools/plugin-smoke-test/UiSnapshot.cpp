@@ -40,6 +40,17 @@ void setParam (MicToMidiProcessor& p, const char* id, float value)
 
 /** Opens an editor, feeds the signal (the editor drains the telemetry) and
     renders it. */
+template <typename T>
+T* findChild (juce::Component& c)
+{
+    if (auto* t = dynamic_cast<T*> (&c); t != nullptr && t->isVisible())
+        return t;
+    for (auto* child : c.getChildren())
+        if (auto* found = findChild<T> (*child))
+            return found;
+    return nullptr;
+}
+
 juce::Button* findButton (juce::Component& c, const juce::String& text)
 {
     if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getButtonText() == text && b->isVisible())
@@ -51,7 +62,8 @@ juce::Button* findButton (juce::Component& c, const juce::String& text)
 }
 
 bool snapshot (MicToMidiProcessor& p, const std::vector<float>& signal, const juce::File& file, int w, int h,
-               const juce::String& clickButton = {})
+               const juce::String& clickButton = {},
+               const std::function<void (juce::Component&)>& beforeRender = {})
 {
     std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
     editor->setSize (w, h);
@@ -61,6 +73,11 @@ bool snapshot (MicToMidiProcessor& p, const std::vector<float>& signal, const ju
         if (auto* b = findButton (*editor, clickButton))
             b->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (600); // timers drain telemetry
+    if (beforeRender)
+    {
+        beforeRender (*editor);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+    }
     const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
     file.deleteFile();
     juce::FileOutputStream out (file);
@@ -221,6 +238,67 @@ int main (int argc, char** argv)
         ok &= snapshot (p, c2, dir.getChildFile ("beatbox-calibrating.png"), w, h);
         p.cancelCalibration();
         feed (p, std::vector<float> (blockSize, 0.0f));
+    }
+
+    // --- Record take: recording, saved panel, note editor, error ----------------
+    {
+        using namespace m2m::smoke;
+        setParam (p, m2m::params::id::mode, 0.0f);
+        p.getTakeRecorder().setTakesRoot (dir.getChildFile ("takes"));
+        std::vector<float> s;
+        silence (s, sr, 0.2);
+        harmonicTone (s, sr, 220.00, 0.8, 0.30f);
+        silence (s, sr, 0.2);
+        harmonicTone (s, sr, 293.66, 0.6, 0.25f);
+
+        juce::String err;
+        ok &= p.startTake (err);
+        feed (p, std::vector<float> (sr * 71, 0.0f)); // 1:11 elapsed
+        ok &= snapshot (p, s, dir.getChildFile ("take-recording.png"), w, h);
+        ok &= snapshot (p, s, dir.getChildFile ("take-recording-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
+        p.stopTake();
+        feed (p, std::vector<float> (blockSize, 0.0f));
+        for (int i = 0; i < 500 && p.getTakeRecorder().isActive(); ++i)
+            juce::Thread::sleep (10);
+
+        // The editor shows the saved-take panel when it picks up the result;
+        // re-post it for each snapshot by recording short takes.
+        const auto savedTake = [&p] (std::vector<float> audio)
+        {
+            juce::String e;
+            p.startTake (e);
+            feed (p, audio);
+            p.stopTake();
+            feed (p, std::vector<float> (blockSize, 0.0f));
+            for (int i = 0; i < 500 && p.getTakeRecorder().isActive(); ++i)
+                juce::Thread::sleep (10);
+        };
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        savedTake (s);
+        ok &= snapshot (p, {}, dir.getChildFile ("take-saved.png"), w, h);
+        savedTake (s);
+        ok &= snapshot (p, {}, dir.getChildFile ("take-saved-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
+        savedTake (s);
+        ok &= snapshot (p, {}, dir.getChildFile ("take-note.png"), w, h, "Add note...", [] (juce::Component& ed)
+        {
+            if (auto* te = findChild<juce::TextEditor> (ed))
+                te->setText ("Sang a slow C major scale; the E came out as F and two notes doubled.");
+        });
+        savedTake (s);
+        ok &= snapshot (p, {}, dir.getChildFile ("take-note-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight,
+                        "Add note...");
+        setParam (p, m2m::params::id::mode, 1.0f);
+        feed (p, std::vector<float> (blockSize, 0.0f));
+        ok &= p.startTake (err);
+        feed (p, std::vector<float> (sr * 3, 0.0f));
+        ok &= snapshot (p, {}, dir.getChildFile ("take-recording-beatbox.png"), w, h);
+        p.stopTake();
+        feed (p, std::vector<float> (blockSize, 0.0f));
+        for (int i = 0; i < 500 && p.getTakeRecorder().isActive(); ++i)
+            juce::Thread::sleep (10);
+        ok &= snapshot (p, {}, dir.getChildFile ("take-saved-beatbox-min.png"), MicToMidiEditor::minWidth,
+                        MicToMidiEditor::minHeight);
+        setParam (p, m2m::params::id::mode, 0.0f);
     }
 
     p.releaseResources();

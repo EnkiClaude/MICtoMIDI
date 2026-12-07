@@ -79,6 +79,72 @@ void InputMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+RecordButton::RecordButton() : juce::Button ("Record take")
+{
+    setButtonText ("Record take");
+}
+
+void RecordButton::setState (State s, double elapsedSec, double maxSec)
+{
+    const auto shown = [] (double sec) { return (int) std::floor (sec); };
+    if (s == state && shown (elapsedSec) == shown (elapsed) && juce::exactlyEqual (maxSec, maximum))
+        return;
+    state = s;
+    elapsed = elapsedSec;
+    maximum = maxSec;
+    setButtonText (s == State::idle ? "Record take" : (s == State::saving ? "Saving take" : "Stop recording"));
+    repaint();
+}
+
+void RecordButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto b = getLocalBounds().toFloat().reduced (0.5f);
+    const auto mmss = [] (double sec)
+    {
+        const int s = juce::jmax (0, (int) std::floor (sec));
+        return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+    };
+
+    juce::Colour fill = colours::panelHi;
+    if (state == State::recording)
+        fill = colours::bad.darker (0.35f);
+    else if (state == State::saving)
+        fill = colours::panel;
+    if (down)
+        fill = fill.brighter (0.15f);
+    else if (over)
+        fill = fill.brighter (0.08f);
+    g.setColour (fill);
+    g.fillRoundedRectangle (b, 4.0f);
+    g.setColour (state == State::recording ? colours::bad : colours::outline);
+    g.drawRoundedRectangle (b, 4.0f, 1.0f);
+
+    auto r = b.reduced (9.0f, 0.0f);
+    const float icon = 10.0f;
+    const auto iconArea = r.removeFromLeft (icon).withSizeKeepingCentre (icon, icon);
+    r.removeFromLeft (7.0f);
+
+    if (state == State::recording)
+    {
+        g.setColour (colours::text);
+        g.fillRoundedRectangle (iconArea.reduced (0.5f), 1.5f); // stop square
+        g.setFont (fonts::bold (13.0f));
+        g.drawText ("REC " + mmss (elapsed), r, juce::Justification::centredLeft, false);
+        g.setColour (colours::text.withAlpha (0.7f));
+        g.setFont (fonts::regular (11.5f));
+        g.drawText ("/ " + mmss (maximum), r, juce::Justification::centredRight, false);
+    }
+    else
+    {
+        g.setColour (state == State::saving ? colours::textFaint : colours::bad);
+        g.fillEllipse (iconArea);
+        g.setColour (state == State::saving ? colours::textDim : colours::text);
+        g.setFont (fonts::bold (13.0f));
+        g.drawText (state == State::saving ? "Saving..." : "Record take", r, juce::Justification::centredLeft, false);
+    }
+}
+
+//==============================================================================
 HeaderBar::HeaderBar (APVTS& state)
 {
     for (auto* b : { &melodyButton, &beatboxButton })
@@ -101,6 +167,9 @@ HeaderBar::HeaderBar (APVTS& state)
     melodyButton.onClick  = [this] { modeAttachment->setValueAsCompleteGesture (0.0f); };
     beatboxButton.onClick = [this] { modeAttachment->setValueAsCompleteGesture (1.0f); };
     modeAttachment->sendInitialUpdate();
+
+    recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
+    addAndMakeVisible (recordButton);
 
     addAndMakeVisible (meter);
     meter.setTooltip ("Input level. The yellow line is the level a sound must reach to count.");
@@ -142,6 +211,9 @@ void HeaderBar::update (const Info& info)
     if (status.getText() != info.status)
         status.setText (info.status, juce::dontSendNotification);
     status.setColour (juce::Label::textColourId, info.statusOk ? colours::good : colours::warn);
+
+    recordButton.setState (info.take, info.takeElapsedSec, info.takeMaxSec);
+    recordButton.setEnabled (info.take != RecordButton::State::saving);
 }
 
 void HeaderBar::paint (juce::Graphics& g)
@@ -171,6 +243,9 @@ void HeaderBar::resized()
     beatboxButton.setBounds (modes.removeFromLeft (108).reduced (0, 2));
 
     auto right = top.removeFromRight (150);
+    top.removeFromLeft (14);
+    recordButton.setBounds (top.removeFromLeft (juce::jmin (150, top.getWidth() - 4)).reduced (0, 2));
+
     latency.setBounds (right.removeFromTop (17));
     notes.setBounds (right);
 

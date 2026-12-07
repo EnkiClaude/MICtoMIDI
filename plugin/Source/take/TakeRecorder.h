@@ -77,6 +77,8 @@ public:
 
     /** True from start() until the files are written. */
     bool isActive() const noexcept { return state.load() != idle; }
+    /** Stop requested or files being written. */
+    bool isSaving() const noexcept { const int s = state.load(); return s == stopRequested || s == finishing; }
     /** True while the audio thread captures. */
     bool isCapturing() const noexcept { return capturingAtomic.load (std::memory_order_relaxed); }
     double elapsedSeconds() const noexcept;
