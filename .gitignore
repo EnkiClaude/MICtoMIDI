@@ -1,0 +1,11 @@
+build*/
+cmake-build-*/
+.cache/
+compile_commands.json
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Claude Code agent worktrees (local scratch)
+.claude/worktrees/
