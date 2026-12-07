@@ -17,11 +17,6 @@ namespace
     constexpr int v2 = 2;
     constexpr int v3 = 3; // mel_follow, mel_stability, mel_manual
 
-    String drumParamIdString (int slot, const char* suffix)
-    {
-        return String ("bb_") + drumSlots[(size_t) slot].key + "_" + suffix;
-    }
-
     float clampTo (const NormalisableRange<float>& r, float v)
     {
         return std::isfinite (v) ? r.snapToLegalValue (jlimit (r.start, r.end, v)) : r.start;
@@ -94,7 +89,7 @@ namespace
 
 String drumParamId (int slot, const char* suffix)
 {
-    return drumParamIdString (slot, suffix);
+    return String (drumParamIdString (slot, suffix));
 }
 
 StringArray scaleNames()
@@ -177,145 +172,22 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
 //==============================================================================
 ParamCache::ParamCache (juce::AudioProcessorValueTreeState& state)
 {
-    const auto raw = [&] (const juce::String& paramId)
+    const auto& ids = pluginParamIds();
+    for (int i = 0; i < (int) ids.size(); ++i)
     {
-        auto* p = state.getRawParameterValue (paramId);
+        auto* p = state.getRawParameterValue (juce::String (ids[(size_t) i]));
         jassert (p != nullptr);
-        all.push_back (p);
-        return p;
-    };
-
-    mode_         = raw (id::mode);
-    gain          = raw (id::inputGain);
-    velSens       = raw (id::velSensitivity);
-    velCurve      = raw (id::velCurve);
-    velFixed      = raw (id::velFixed);
-    velFixedValue = raw (id::velFixedValue);
-
-    detector    = raw (id::melDetector);
-    minHz       = raw (id::melMinHz);
-    maxHz       = raw (id::melMaxHz);
-    confidence  = raw (id::melConfidence);
-    onDb        = raw (id::melOnDb);
-    offDb       = raw (id::melOffDb);
-    minNoteMs   = raw (id::melMinNoteMs);
-    hysteresis  = raw (id::melHysteresis);
-    minStableMs = raw (id::melMinStableMs);
-    releaseMs   = raw (id::melReleaseMs);
-    retrigger   = raw (id::melRetrigger);
-    retrigSens  = raw (id::melRetrigSens);
-    scale       = raw (id::melScale);
-    root        = raw (id::melRoot);
-    transpose   = raw (id::melTranspose);
-    melChannel  = raw (id::melChannel);
-    follow      = raw (id::melFollow);
-    stability   = raw (id::melStability);
-    manual      = raw (id::melManual);
-
-    bbSens       = raw (id::bbSensitivity);
-    bbMinLevel   = raw (id::bbMinLevelDb);
-    bbRefractory = raw (id::bbRefractoryMs);
-    bbWindow     = raw (id::bbWindowMs);
-    bbClassifier = raw (id::bbClassifier);
-    bbGate       = raw (id::bbGateMs);
-    bbChannel    = raw (id::bbChannel);
-
-    for (int s = 0; s < numDrumSlots; ++s)
-    {
-        classSens[(size_t) s] = raw (drumParamId (s, "sens"));
-        classNote[(size_t) s] = raw (drumParamId (s, "note"));
-        classOn[(size_t) s]   = raw (drumParamId (s, "on"));
+        auto* field = fieldAt (vals, i);
+        if (p != nullptr && field != nullptr)
+            bindings.push_back ({ p, field, i });
     }
-
-    last.assign (all.size(), 0.0f);
-}
-
-bool ParamCache::update() noexcept
-{
-    bool changed = first;
-    first = false;
-    for (size_t i = 0; i < all.size(); ++i)
-    {
-        const float v = get (all[i]);
-        if (! juce::exactlyEqual (v, last[i]))
-        {
-            last[i] = v;
-            changed = true;
-        }
-    }
-    return changed;
-}
-
-int ParamCache::getInt (const std::atomic<float>* p) const noexcept
-{
-    return (int) std::lround (get (p));
-}
-
-Mode ParamCache::mode() const noexcept
-{
-    return getInt (mode_) == 1 ? Mode::Beatbox : Mode::Melody;
+    // Every layout parameter must be known to the shared mapping.
+    jassert ((int) bindings.size() == state.processor.getParameters().size());
 }
 
 float ParamCache::inputGainLinear() const noexcept
 {
-    return juce::Decibels::decibelsToGain (get (gain));
-}
-
-void ParamCache::fill (MelodyParams& m) const noexcept
-{
-    m = MelodyParams {}; // unexposed fields keep the core defaults
-    m.detector              = getInt (detector) == 1 ? PitchAlgorithm::Mpm : PitchAlgorithm::Yin;
-    m.minHz                 = get (minHz);
-    m.maxHz                 = juce::jmax (get (maxHz), m.minHz * 2.0f);
-    m.confidenceThreshold   = get (confidence);
-    m.onThresholdDb         = get (onDb);
-    m.offThresholdDb        = get (offDb);
-    m.minNoteMs             = get (minNoteMs);
-    m.changeHysteresisCents = get (hysteresis);
-    m.minStableMs           = get (minStableMs);
-    m.releaseMs             = get (releaseMs);
-    m.retriggerEnabled      = getBool (retrigger);
-    m.retriggerSensitivity  = get (retrigSens);
-    m.scale                 = static_cast<Scale> (juce::jlimit (0, kNumScales - 1, getInt (scale)));
-    m.scaleRoot             = juce::jlimit (0, 11, getInt (root));
-    m.transpose             = getInt (transpose);
-    m.channel               = juce::jlimit (1, 16, getInt (melChannel));
-
-    m.velocity.sensitivity   = get (velSens);
-    m.velocity.curve         = get (velCurve);
-    m.velocity.fixedVelocity = juce::jlimit (1, 127, getInt (velFixedValue));
-    m.useFixedVelocity       = getBool (velFixed);
-
-    m.pitchFollow = getInt (follow) == 1 ? PitchFollow::Lock : PitchFollow::Free;
-    if (! getBool (manual))
-        m = applyStability (m, get (stability)); // the macro drives hysteresis, min stable, min note, ...
-}
-
-void ParamCache::fill (BeatboxParams& b) const noexcept
-{
-    b = BeatboxParams {};
-    b.onset.sensitivity  = get (bbSens);
-    b.onset.minLevelDb   = get (bbMinLevel);
-    b.onset.refractoryMs = get (bbRefractory);
-    b.analysisWindowMs   = get (bbWindow);
-    b.velocityWindowMs   = juce::jmin (b.velocityWindowMs, b.analysisWindowMs);
-    b.classifierMode     = getInt (bbClassifier) == 1 ? ClassifierMode::Calibrated : ClassifierMode::Rules;
-    b.gateMs             = get (bbGate);
-    b.mapping.channel    = juce::jlimit (1, 16, getInt (bbChannel));
-
-    for (int s = 0; s < numDrumSlots; ++s)
-    {
-        const auto c = (size_t) toIndex (drumSlots[(size_t) s].cls);
-        const bool on = getBool (classOn[(size_t) s]);
-        b.classifier.sensitivity[c] = get (classSens[(size_t) s]);
-        b.classifier.enabled[c]     = on;
-        b.mapping.enabled[c]        = on;
-        b.mapping.notes[c]          = juce::jlimit (0, 127, getInt (classNote[(size_t) s]));
-    }
-
-    b.velocity.sensitivity   = getBool (velFixed) ? 0.0f : get (velSens);
-    b.velocity.curve         = get (velCurve);
-    b.velocity.fixedVelocity = juce::jlimit (1, 127, getInt (velFixedValue));
+    return juce::Decibels::decibelsToGain (vals.inputGainDb);
 }
 
 } // namespace m2m::params
