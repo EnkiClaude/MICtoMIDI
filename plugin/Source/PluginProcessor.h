@@ -8,6 +8,7 @@
 #include "Parameters.h"
 #include "Telemetry.h"
 #include "VirtualMidiOut.h"
+#include "take/TakeRecorder.h"
 
 #include <array>
 #include <atomic>
@@ -94,6 +95,13 @@ public:
     bool isCalibrationUsable() const noexcept                 { return beatbox.isCalibrationUsable(); }
     bool usingCalibratedClassifier() const noexcept           { return beatbox.usingCalibratedClassifier(); }
 
+    // --- Record take (message thread) ----------------------------------------
+    /** Starts recording a take (see TakeRecorder). Starting a take releases
+        any held note and resets the analysis, so the take replays exactly. */
+    bool startTake (juce::String& error);
+    void stopTake();
+    m2m::TakeRecorder& getTakeRecorder() noexcept { return recorder; }
+
     //==============================================================================
     const m2m::VirtualMidiOut& getVirtualMidiOut() const noexcept { return virtualOut; }
     bool isStandalone() const noexcept { return wrapperType == wrapperType_Standalone; }
@@ -107,6 +115,7 @@ private:
     void emit (const m2m::MidiEventBuffer& events, juce::MidiBuffer& midi, int numSamples, int baseOffset) noexcept;
     void publishTelemetry (int numSamples, float chunkPeak) noexcept;
     void drainHits() noexcept;
+    void handleTakeControl (juce::MidiBuffer& midi, int numSamples) noexcept;
 
     juce::AudioProcessorValueTreeState state;
     m2m::params::ParamCache paramCache;
@@ -146,6 +155,7 @@ private:
     std::uint32_t restoreMark = 0;
 
     m2m::VirtualMidiOut virtualOut;
+    m2m::TakeRecorder recorder;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MicToMidiProcessor)
 };

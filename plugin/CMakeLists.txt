@@ -29,6 +29,7 @@ target_sources(MICtoMIDI PRIVATE
     Source/PluginEditor.cpp
     Source/Parameters.cpp
     Source/VirtualMidiOut.cpp
+    Source/take/TakeRecorder.cpp
     Source/ui/Theme.cpp
     Source/ui/Controls.cpp
     Source/ui/HeaderBar.cpp

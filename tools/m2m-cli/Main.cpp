@@ -8,6 +8,7 @@
 #include "m2m/test/MidiFile.h"
 #include "m2m/test/Report.h"
 #include "m2m/test/Scenarios.h"
+#include "m2m/test/Take.h"
 #include "m2m/test/WavIO.h"
 
 #include "m2m/beatbox/BeatboxEngine.h"
@@ -38,6 +39,7 @@ namespace
         kUsage = 2,             // bad command line
         kNoEngine = 3,          // mode's engine not in this build
         kRegression = 4,        // baseline gate failed
+        kMismatch = 5,          // take replay differs from the detected MIDI (--expect-identical)
     };
 
     //==========================================================================
@@ -60,7 +62,8 @@ namespace
         "--mode", "--truth", "--out", "--report", "--block", "--tolerance-ms",
         "--scenarios", "--baseline", "--write-baseline", "--sample-rate", "--format",
     };
-    const std::set<std::string> kFlags { "--help", "-h", "--quiet", "--dump-hits", "--verbose", "-v" };
+    const std::set<std::string> kFlags { "--help", "-h", "--quiet", "--dump-hits", "--verbose", "-v",
+                                         "--expect-identical", "--write-truth", "--force" };
 
     // Shorthands for --set (melody).
     const std::map<std::string, std::string> kSetAliases {
@@ -180,6 +183,12 @@ namespace
             "              [--report r.json] [--baseline b.json] [--write-baseline b.json]\n"
             "              [--block N] [--tolerance-ms T] [--sample-rate SR] [engine options]\n"
             "  m2m-cli settings --mode <melody|beatbox>      (list the --set keys)\n"
+            "  m2m-cli take <take-folder> [--report r.json] [--expect-identical]\n"
+            "              [--write-truth [--force]] [--tolerance-ms T] [--block N]\n"
+            "              replay a recorded take (Record take button) with its settings\n"
+            "  m2m-cli corpus <dir> [--baseline b.json | --write-baseline b.json]\n"
+            "              [--report r.json] [--tolerance-ms T]\n"
+            "              score every take folder with a truth.json (regression gate)\n"
             "\n"
             "Engine options (run, eval):\n"
             "  --set key=value   override an engine parameter (repeatable)\n"
@@ -188,7 +197,8 @@ namespace
             "                    accepted, features); -v/--verbose is an alias\n"
             "\n"
             "Exit codes: 0 ok, 1 I/O error, 2 usage error, 3 engine not available,\n"
-            "            4 metric regression against --baseline.\n",
+            "            4 metric regression against --baseline,\n"
+            "            5 take replay differs from the detected MIDI (--expect-identical).\n",
             kVersion);
     }
 
@@ -789,6 +799,414 @@ namespace
             return rc;
         return failures.empty() ? kOk : kRegression;
     }
+
+    //==========================================================================
+    // Takes (Record take button; docs/m2m-cli.md "Takes")
+
+    struct LoadedTake
+    {
+        TakeInfo info;
+        std::vector<float> audio;
+    };
+
+    bool loadTake (const std::string& folder, LoadedTake& t, std::string& err)
+    {
+        if (! readTakeInfo (folder, t.info, err))
+            return false;
+        WavData wav;
+        if (! readWav ((fs::path (folder) / "take.wav").string(), wav, err))
+            return false;
+        if (std::abs (wav.sampleRate - t.info.sampleRate) > 0.5)
+        {
+            err = folder + ": take.wav is " + std::to_string (wav.sampleRate) + " Hz but take.json says "
+                  + std::to_string (t.info.sampleRate) + " Hz";
+            return false;
+        }
+        t.audio = mixToMono (wav);
+        return true;
+    }
+
+    std::vector<DetectedNote> replayNotes (const LoadedTake& t, const TakeReplay& r)
+    {
+        return pairNotes (r.events, t.info.sampleRate, static_cast<std::int64_t> (t.audio.size()));
+    }
+
+    void printWarnings (const LoadedTake& t, const TakeReplay& r)
+    {
+        for (const auto& w : r.warnings)
+            std::printf ("  warning: %s\n", w.c_str());
+        if (! t.info.unknownParams.empty())
+        {
+            std::printf ("  warning: take.json has parameters this build does not know (ignored):");
+            for (const auto& id : t.info.unknownParams)
+                std::printf (" %s", id.c_str());
+            std::printf ("\n");
+        }
+        if (! t.info.missingParams.empty())
+        {
+            std::printf ("  note: take.json lacks %zu parameter(s), defaults used:", t.info.missingParams.size());
+            for (const auto& id : t.info.missingParams)
+                std::printf (" %s", id.c_str());
+            std::printf ("\n");
+        }
+    }
+
+    Json eventsDiffJson (const std::vector<std::string>& lines)
+    {
+        Json a = Json::array();
+        for (const auto& l : lines)
+            a.push (l);
+        return a;
+    }
+
+    int cmdTake (const Args& args)
+    {
+        if (args.positional.size() != 1)
+        {
+            std::fprintf (stderr, "error: take needs exactly one take folder\n");
+            return kUsage;
+        }
+        Common c;
+        if (! parseCommon (args, c, false))
+            return kUsage;
+        if (! args.sets.empty())
+        {
+            std::fprintf (stderr, "error: take uses the take's own settings (no --set)\n");
+            return kUsage;
+        }
+
+        const std::string folder = args.positional[0];
+        std::string err;
+        LoadedTake t;
+        if (! loadTake (folder, t, err))
+        {
+            std::fprintf (stderr, "error: %s\n", err.c_str());
+            return kIoError;
+        }
+        const auto& info = t.info;
+        const int block = args.has ("--block") ? c.blockSize : info.blockSize;
+        const auto replay = replayTake (info, t.audio, block);
+
+        std::printf ("m2m-cli take: '%s'\n", folder.c_str());
+        std::printf ("  %s %s (%s), mode %s%s, %.0f Hz, block %d, %.2f s, latency %d samples (replay %d)\n",
+                     "MICtoMIDI", info.appVersion.c_str(), info.pluginFormat.c_str(), info.mode.c_str(),
+                     info.modeAtStop != info.mode ? (" -> " + info.modeAtStop).c_str() : "", info.sampleRate,
+                     info.blockSize, static_cast<double> (t.audio.size()) / info.sampleRate, info.latencySamples,
+                     replay.latencySamples);
+        if (! info.notes.empty())
+            std::printf ("  notes: %s\n", info.notes.c_str());
+        if (! info.paramChanges.empty())
+            std::printf ("  %zu parameter change(s) during the take (replayed at their positions)\n",
+                         info.paramChanges.size());
+        printWarnings (t, replay);
+
+        Json report = Json::object();
+        report["tool"] = "m2m-cli";
+        report["version"] = kVersion;
+        report["command"] = "take";
+        report["folder"] = folder;
+        report["mode"] = info.mode;
+        report["sampleRate"] = info.sampleRate;
+        report["blockSize"] = block;
+        Json warn = Json::array();
+        for (const auto& w : replay.warnings)
+            warn.push (w);
+        report["warnings"] = std::move (warn);
+
+        int rc = kOk;
+        const auto replayMid = (fs::path (folder) / "replay.mid").string();
+        if (writeMidiFile (replayMid, replay.events, info.sampleRate, err))
+            std::printf ("  wrote %s (%zu events)\n", replayMid.c_str(), replay.events.size());
+        else
+        {
+            std::fprintf (stderr, "error: %s\n", err.c_str());
+            rc = kIoError;
+        }
+
+        // --- replay vs. what the plugin sent ---------------------------------
+        std::vector<TimedEvent> detected;
+        bool identical = true;
+        bool haveDetected = false;
+        const auto csvPath = (fs::path (folder) / "detected_events.csv").string();
+        const auto midPath = (fs::path (folder) / "detected.mid").string();
+        if (fs::exists (csvPath))
+        {
+            if (! readTakeEventsCsv (csvPath, detected, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            haveDetected = true;
+            const auto diff = diffEvents (detected, replay.events, info.sampleRate, 0);
+            identical = diff.empty();
+            std::printf ("  replay vs detected_events.csv (sample-exact): %s (%zu detected, %zu replayed)\n",
+                         identical ? "IDENTICAL" : "DIFFERENT", detected.size(), replay.events.size());
+            for (const auto& l : diff)
+                std::printf ("    %s\n", l.c_str());
+            report["identicalSampleExact"] = identical;
+            report["diffSampleExact"] = eventsDiffJson (diff);
+        }
+        if (fs::exists (midPath))
+        {
+            MidiFileContents mf;
+            if (! readMidiFile (midPath, mf, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            std::vector<TimedEvent> fromMid;
+            for (const auto& e : mf.events)
+            {
+                TimedEvent te;
+                te.samplePos = static_cast<std::int64_t> (std::llround (e.timeSec * info.sampleRate));
+                te.event = e.event;
+                fromMid.push_back (te);
+            }
+            // The MIDI file stores ticks (960 ppq at 120 bpm, ~0.52 ms): allow one tick.
+            const auto tick = static_cast<std::int64_t> (std::ceil (info.sampleRate * 60.0 / (120.0 * 960.0))) + 1;
+            const auto diff = diffEvents (fromMid, replay.events, info.sampleRate, tick);
+            std::printf ("  replay vs detected.mid (within one MIDI tick): %s\n", diff.empty() ? "IDENTICAL" : "DIFFERENT");
+            for (const auto& l : diff)
+                std::printf ("    %s\n", l.c_str());
+            identical = identical && diff.empty();
+            report["identicalMidiFile"] = diff.empty();
+            report["diffMidiFile"] = eventsDiffJson (diff);
+            if (! haveDetected)
+            {
+                detected = fromMid;
+                haveDetected = true;
+            }
+        }
+        if (! haveDetected)
+        {
+            std::printf ("  no detected_events.csv / detected.mid: nothing to compare\n");
+            identical = false;
+        }
+        report["identical"] = identical;
+
+        const auto notes = replayNotes (t, replay);
+        report["notes"] = notesToJson (notes);
+        std::printf ("  replay: %zu notes\n", notes.size());
+
+        // --- truth ------------------------------------------------------------
+        const auto truthPath = (fs::path (folder) / "truth.json").string();
+        if (args.flags.count ("--write-truth") > 0)
+        {
+            if (fs::exists (truthPath) && args.flags.count ("--force") == 0)
+            {
+                std::fprintf (stderr, "error: %s exists (use --force to overwrite your corrections)\n", truthPath.c_str());
+                return kUsage;
+            }
+            if (! haveDetected)
+            {
+                std::fprintf (stderr, "error: no detected MIDI to pre-fill truth.json from\n");
+                return kIoError;
+            }
+            if (! writeTruthFile (truthPath, truthFromDetected (info, detected), err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            std::printf ("  wrote %s (pre-filled from the detected MIDI: correct it by hand)\n", truthPath.c_str());
+        }
+        else if (fs::exists (truthPath))
+        {
+            TruthFile truth;
+            if (! readTruthFile (truthPath, truth, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            const double dur = static_cast<double> (t.audio.size()) / info.sampleRate;
+            const double tol = c.toleranceMs / 1000.0;
+            const auto m = evaluate (truth.notes, notes, dur, { tol, true }, truth.glides);
+            const auto mo = evaluate (truth.notes, notes, dur, { tol, false }, truth.glides);
+            std::printf ("  scored against truth.json:\n");
+            printMetrics (m, mo);
+            report["truth"] = truthPath;
+            report["metrics"] = metricsToJson (m);
+            report["onsetOnly"] = onsetOnlyJson (mo);
+        }
+
+        if (args.has ("--report"))
+        {
+            if (writeJsonFile (args.get ("--report"), report, err))
+                std::printf ("  wrote %s\n", args.get ("--report").c_str());
+            else
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                rc = kIoError;
+            }
+        }
+        if (rc != kOk)
+            return rc;
+        if (args.flags.count ("--expect-identical") > 0 && ! identical)
+        {
+            std::printf ("  FAIL: the replay does not reproduce the detected MIDI (--expect-identical)\n");
+            return kMismatch;
+        }
+        return kOk;
+    }
+
+    int cmdCorpus (const Args& args)
+    {
+        if (args.positional.size() != 1)
+        {
+            std::fprintf (stderr, "error: corpus needs exactly one directory\n");
+            return kUsage;
+        }
+        Common c;
+        if (! parseCommon (args, c, false))
+            return kUsage;
+        if (args.has ("--baseline") && args.has ("--write-baseline"))
+            std::printf ("note: --baseline and --write-baseline together: gating against the old baseline, then writing the new one\n");
+
+        const fs::path dir (args.positional[0]);
+        std::error_code ec;
+        if (! fs::is_directory (dir, ec))
+        {
+            std::fprintf (stderr, "error: '%s' is not a directory\n", dir.string().c_str());
+            return kIoError;
+        }
+        std::vector<fs::path> takes;
+        for (const auto& entry : fs::directory_iterator (dir, ec))
+            if (entry.is_directory() && fs::exists (entry.path() / "take.json") && fs::exists (entry.path() / "truth.json"))
+                takes.push_back (entry.path());
+        std::sort (takes.begin(), takes.end());
+
+        std::string err;
+        std::optional<Baseline> baseline;
+        if (args.has ("--baseline"))
+        {
+            Baseline b;
+            if (! readBaselineFile (args.get ("--baseline"), b, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            if (std::abs (b.toleranceMs - c.toleranceMs) > 1e-9 && ! args.has ("--tolerance-ms"))
+                c.toleranceMs = b.toleranceMs;
+            baseline = std::move (b);
+        }
+
+        Baseline newBaseline;
+        newBaseline.mode = "corpus";
+        newBaseline.blockSize = 0; // each take replays with its own block size
+        newBaseline.toleranceMs = c.toleranceMs;
+        if (baseline)
+        {
+            newBaseline.tolerance = baseline->tolerance;
+            newBaseline.limits = baseline->limits;
+        }
+
+        Json report = Json::object();
+        report["tool"] = "m2m-cli";
+        report["version"] = kVersion;
+        report["command"] = "corpus";
+        report["directory"] = dir.string();
+        report["toleranceMs"] = c.toleranceMs;
+        Json takesJson = Json::array();
+
+        std::printf ("corpus '%s': %zu take(s) with truth.json\n", dir.string().c_str(), takes.size());
+        std::printf ("%-36s %-8s %6s %6s %6s %9s %9s %8s %5s %5s\n", "take", "mode", "P", "R", "F1", "onset ms",
+                     "latency", "false/m", "oct", "wrong");
+        std::vector<std::string> failures;
+        const double tol = c.toleranceMs / 1000.0;
+        for (const auto& path : takes)
+        {
+            const auto name = path.filename().string();
+            LoadedTake t;
+            TruthFile truth;
+            if (! loadTake (path.string(), t, err) || ! readTruthFile ((path / "truth.json").string(), truth, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            const auto r = replayTake (t.info, t.audio);
+            const auto notes = replayNotes (t, r);
+            const double dur = static_cast<double> (t.audio.size()) / t.info.sampleRate;
+            const auto m = evaluate (truth.notes, notes, dur, { tol, true }, truth.glides);
+            const auto mo = evaluate (truth.notes, notes, dur, { tol, false }, truth.glides);
+            std::printf ("%-36s %-8s %6.3f %6.3f %6.3f %9s %9s %8.2f %5d %5d\n", name.c_str(), t.info.mode.c_str(),
+                         m.precision, m.recall, m.f1, fmtMs (m.meanAbsOnsetErrorMs).c_str(),
+                         fmtMs (m.meanSignedOnsetErrorMs).c_str(), m.falseTriggersPerMinute, m.octaveErrors, m.wrongPitch);
+            for (const auto& w : r.warnings)
+                std::printf ("  warning: %s\n", w.c_str());
+
+            Json s = Json::object();
+            s["name"] = name;
+            s["mode"] = t.info.mode;
+            s["metrics"] = metricsToJson (m);
+            s["onsetOnly"] = onsetOnlyJson (mo);
+            takesJson.push (std::move (s));
+
+            newBaseline.scenarios[name] = makeBaselineEntry (m, newBaseline.tolerance);
+            if (baseline)
+                if (const auto it = baseline->scenarios.find (name); it != baseline->scenarios.end())
+                    newBaseline.scenarios[name].knownLimitation = it->second.knownLimitation;
+            applyLimits (newBaseline.scenarios[name], newBaseline.limits);
+
+            if (baseline)
+            {
+                const auto it = baseline->scenarios.find (name);
+                if (it == baseline->scenarios.end())
+                    std::printf ("  note: no baseline entry for '%s' (add it with --write-baseline)\n", name.c_str());
+                else
+                    for (auto& f : checkBaseline (name, m, it->second))
+                        failures.push_back (std::move (f));
+            }
+        }
+        if (baseline)
+            for (const auto& [name, entry] : baseline->scenarios)
+                if (newBaseline.scenarios.count (name) == 0)
+                    std::printf ("  note: baseline entry '%s' has no take folder with truth.json\n", name.c_str());
+
+        report["takes"] = std::move (takesJson);
+        if (baseline)
+        {
+            Json b = Json::object();
+            b["path"] = args.get ("--baseline");
+            b["passed"] = failures.empty();
+            Json f = Json::array();
+            for (const auto& x : failures)
+                f.push (x);
+            b["failures"] = std::move (f);
+            report["baseline"] = std::move (b);
+            if (failures.empty())
+                std::printf ("baseline: PASS (%s)\n", args.get ("--baseline").c_str());
+            else
+            {
+                std::printf ("baseline: FAIL (%s)\n", args.get ("--baseline").c_str());
+                for (const auto& x : failures)
+                    std::printf ("  REGRESSION %s\n", x.c_str());
+            }
+        }
+
+        int rc = kOk;
+        if (args.has ("--report"))
+        {
+            if (writeJsonFile (args.get ("--report"), report, err))
+                std::printf ("wrote %s\n", args.get ("--report").c_str());
+            else
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                rc = kIoError;
+            }
+        }
+        if (args.has ("--write-baseline"))
+        {
+            if (writeBaselineFile (args.get ("--write-baseline"), newBaseline, err))
+                std::printf ("wrote baseline %s\n", args.get ("--write-baseline").c_str());
+            else
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                rc = kIoError;
+            }
+        }
+        if (rc != kOk)
+            return rc;
+        return failures.empty() ? kOk : kRegression;
+    }
 }
 
 int main (int argc, char** argv)
@@ -829,6 +1247,8 @@ int main (int argc, char** argv)
     if (cmd == "scenarios") return cmdScenarios();
     if (cmd == "settings")  return cmdSettings (args);
     if (cmd == "eval")      return cmdEval (args);
+    if (cmd == "take")      return cmdTake (args);
+    if (cmd == "corpus")    return cmdCorpus (args);
 
     std::fprintf (stderr, "error: unknown command '%s'\n", cmd.c_str());
     printUsage();

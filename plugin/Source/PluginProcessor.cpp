@@ -71,7 +71,7 @@ double MicToMidiProcessor::getLatencyMs() const noexcept
 
 void MicToMidiProcessor::applyParams() noexcept
 {
-    if (! paramCache.update())
+    if (! paramCache.update ([this] (int index, float value) noexcept { recorder.pushParam (index, value); }))
         return;
 
     paramCache.fill (melodyParams);
@@ -86,6 +86,7 @@ void MicToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
     const int block = juce::jmax (1, samplesPerBlock);
 
+    recorder.prepare (sr, block); // ends a take that is still running
     mono.assign ((size_t) block, 0.0f);
     events.reserve (maxEventsPerChunk);
 
@@ -110,7 +111,10 @@ void MicToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     setLatencySamples (latency);
 }
 
-void MicToMidiProcessor::releaseResources() {}
+void MicToMidiProcessor::releaseResources()
+{
+    recorder.release(); // audio stops: end an active take
+}
 
 bool MicToMidiProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -140,6 +144,7 @@ void MicToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         return;
     }
 
+    recorder.beginBlock();
     applyParams();
 
     // Mode switch: release the old engine's notes right here, start the new
@@ -162,6 +167,8 @@ void MicToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         melodyPitch.store (0.0f, std::memory_order_relaxed);
         melodyConfidence.store (0.0f, std::memory_order_relaxed);
     }
+
+    handleTakeControl (midi, numSamples);
 
     auto& engine = engineFor (activeMode);
     wantedLatency.store (engine.latencySamples(), std::memory_order_relaxed);
@@ -192,6 +199,7 @@ void MicToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         const float chunkPeak = juce::jmax (std::abs (range.getStart()), std::abs (range.getEnd()));
         blockPeak = juce::jmax (blockPeak, chunkPeak);
 
+        recorder.pushAudio (mono.data(), n); // exactly what the engine analyses
         events.clear();
         engine.process (mono.data(), n, events);
         emit (events, midi, numSamples, start);
@@ -273,11 +281,42 @@ void MicToMidiProcessor::drainHits() noexcept
     }
 }
 
+void MicToMidiProcessor::handleTakeControl (juce::MidiBuffer& midi, int numSamples) noexcept
+{
+    switch (recorder.pollControl())
+    {
+        case m2m::TakeRecorder::Control::start:
+        {
+            // Start from a clean, known engine state (like a mode switch) so
+            // that `m2m-cli take` can replay the take exactly: release held
+            // notes (sent, not recorded), restart the analysis hop grid.
+            events.clear();
+            engineFor (activeMode).flush (events, 0);
+            emit (events, midi, numSamples, 0);
+            melody.reset();
+            beatbox.reset();
+            if (activeMode == Mode::Beatbox)
+                beatboxBase = samplePos;
+            activeNote.store (-1, std::memory_order_relaxed);
+            recorder.begin (paramCache.values(), engineFor (activeMode).latencySamples());
+            break;
+        }
+        case m2m::TakeRecorder::Control::stop:
+            recorder.end();
+            break;
+        case m2m::TakeRecorder::Control::none:
+            break;
+    }
+}
+
 void MicToMidiProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     midi.clear();
     if (! mono.empty())
     {
+        recorder.beginBlock();
+        handleTakeControl (midi, buffer.getNumSamples());
+        recorder.pushFlush(); // bypass flushes the engine; time does not advance in the take
         events.clear();
         engineFor (activeMode).flush (events, 0);
         emit (events, midi, buffer.getNumSamples(), 0);
@@ -303,6 +342,7 @@ void MicToMidiProcessor::emit (const m2m::MidiEventBuffer& evs, juce::MidiBuffer
             midi.addEvent (juce::MidiMessage::noteOff (e.channel, e.note), offset);
         }
         virtualOut.push (e);
+        recorder.pushMidi (e, offset);
     }
 }
 
@@ -457,6 +497,23 @@ void MicToMidiProcessor::setStateInformation (const void* data, int sizeInBytes)
         else
             setCalibrationString (calibration); // invalid text: keep the current calibration
     }
+}
+
+//==============================================================================
+bool MicToMidiProcessor::startTake (juce::String& error)
+{
+    m2m::TakeRecorder::Metadata meta;
+    meta.appName = JucePlugin_Name;
+    meta.appVersion = JucePlugin_VersionString;
+    meta.pluginFormat = getWrapperTypeDescription (wrapperType);
+    meta.modeAtStart = m2m::params::modeName (getModeParam());
+    meta.calibration = getCalibrationString();
+    return recorder.start (meta, error);
+}
+
+void MicToMidiProcessor::stopTake()
+{
+    recorder.stop();
 }
 
 juce::AudioProcessorEditor* MicToMidiProcessor::createEditor()
