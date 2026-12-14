@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>MICtoMIDI @VERSION@</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE.txt"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <os-version min="11.0"/>
+
+    <choices-outline>
+        <line choice="app"/>
+        <line choice="vst3"/>
+        <line choice="au"/>
+    </choices-outline>
+
+    <choice id="app" title="Standalone app"
+            description="MICtoMIDI.app in /Applications. Recommended way to use it with Ableton Live: it creates a virtual MIDI port called MICtoMIDI.">
+        <pkg-ref id="com.mictomidi.mictomidi.app"/>
+    </choice>
+    <choice id="vst3" title="VST3 plug-in"
+            description="MICtoMIDI.vst3 in /Library/Audio/Plug-Ins/VST3.">
+        <pkg-ref id="com.mictomidi.mictomidi.vst3"/>
+    </choice>
+    <choice id="au" title="Audio Unit plug-in"
+            description="MICtoMIDI.component in /Library/Audio/Plug-Ins/Components.">
+        <pkg-ref id="com.mictomidi.mictomidi.au"/>
+    </choice>
+
+    <pkg-ref id="com.mictomidi.mictomidi.app" version="@VERSION@">app.pkg</pkg-ref>
+    <pkg-ref id="com.mictomidi.mictomidi.vst3" version="@VERSION@">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.mictomidi.mictomidi.au" version="@VERSION@">au.pkg</pkg-ref>
+</installer-gui-script>

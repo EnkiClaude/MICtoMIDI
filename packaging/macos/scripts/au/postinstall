@@ -1,0 +1,13 @@
+#!/bin/bash
+# Remove an older per-user copy (from the manual zip install) so hosts don't
+# see two MICtoMIDI Audio Units, then make macOS rescan Audio Units.
+USER_NAME="$(stat -f%Su /dev/console 2>/dev/null || true)"
+if [[ -n "$USER_NAME" && "$USER_NAME" != "root" ]]; then
+    USER_HOME="$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    OLD="$USER_HOME/Library/Audio/Plug-Ins/Components/MICtoMIDI.component"
+    if [[ -n "$USER_HOME" && -d "$OLD" ]]; then
+        rm -rf "$OLD"
+    fi
+fi
+killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+exit 0

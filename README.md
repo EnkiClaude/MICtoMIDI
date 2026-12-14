@@ -37,6 +37,11 @@ first test; under investigation). Manual checklist:
 
 ## Using it
 
+**Install on a Mac:** download **MICtoMIDI-macOS-installer-unsigned** from the
+latest CI run's *Artifacts* on GitHub and open the `.pkg` with
+**right-click → Open** (it isn't signed yet). Details:
+[docs/ableton-setup.md](docs/ableton-setup.md#installing-mac).
+
 Set-up guide for Ableton Live (plugin or standalone app, calibration, latency):
 **[docs/ableton-setup.md](docs/ableton-setup.md)**.
 
@@ -86,6 +91,17 @@ Linux needs the JUCE system packages:
 `libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev`.
 
 Build outputs: `build/plugin/MICtoMIDI_artefacts/Release/{VST3,AU,Standalone}/`.
+
+### macOS installer
+
+```sh
+packaging/macos/build-pkg.sh build/plugin/MICtoMIDI_artefacts/Release 0.1.0 MICtoMIDI.pkg
+```
+
+Builds an (unsigned) installer with three selectable parts: the app in
+/Applications and the VST3/AU plug-ins in /Library/Audio/Plug-Ins. CI builds
+it, test-installs it on the macOS runner and uploads it as
+`MICtoMIDI-macOS-installer-unsigned`.
 
 ## Checking a build
 

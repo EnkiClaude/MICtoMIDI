@@ -25,17 +25,33 @@ the synth too and plays extra notes.
 
 ---
 
+## Installing (Mac)
+
+1. On GitHub, open the latest **CI** run (Actions tab → CI → the newest run on
+   `main`) and download **MICtoMIDI-macOS-installer-unsigned** under *Artifacts*.
+   Unzip it if your browser didn't: you get `MICtoMIDI-<version>-macOS-unsigned.pkg`.
+2. The installer isn't signed yet, so double-clicking it gives a warning. Instead
+   **right-click (or Control-click) the .pkg → Open → Open**. If macOS still
+   refuses, open *System Settings → Privacy & Security* and click **Open Anyway**.
+3. Follow the installer. It installs the app in **/Applications** and the
+   VST3/AU plug-ins for all users (*Customize* lets you leave parts out), and
+   removes older copies from your own `~/Library/Audio/Plug-Ins` folders.
+   No Terminal commands are needed afterwards.
+4. In Live: *Settings → Plug-Ins*, hold **Option** and click **Rescan**.
+
+To uninstall, delete `/Applications/MICtoMIDI.app`,
+`/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3` and
+`/Library/Audio/Plug-Ins/Components/MICtoMIDI.component`.
+
+---
+
 ## Option A: the plugin
 
 Live only passes on MIDI from plugins that load as instruments, so MICtoMIDI is
 an **instrument** that gets the mic through its **sidechain** input.
 
-1. **Install.** Copy `MICtoMIDI.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and
-   (on a Mac) `MICtoMIDI.component` to `~/Library/Audio/Plug-Ins/Components/`.
-   In Live: *Settings → Plug-Ins → Rescan*.
-   The build is not code-signed yet. If macOS blocks it, run
-   `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3`
-   (and the same for the `.component`).
+1. **Install** with the installer (see *Installing* above), then in Live:
+   *Settings → Plug-Ins → Rescan*.
 2. **Track 1 – audio (the mic).** Input: your microphone. Monitor: **In**.
    You can turn its volume down; it only feeds the plugin.
 3. **Track 2 – MIDI (MICtoMIDI).** Drag **MICtoMIDI** onto it from
@@ -55,7 +71,7 @@ MICtoMIDI mixes both inputs together.
 
 ## Option B: the standalone app
 
-1. Open `MICtoMIDI.app` and allow microphone access.
+1. Open `MICtoMIDI.app` from Applications and allow microphone access.
 2. *Options → Audio/MIDI Settings*: choose your microphone as the input.
 3. The top-right of the window should say **MIDI out: virtual port "MICtoMIDI"**.
 4. In Live: *Settings → Link, Tempo & MIDI*: switch on **Track** for the

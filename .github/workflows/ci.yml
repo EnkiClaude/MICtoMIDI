@@ -131,3 +131,28 @@ jobs:
         with:
           name: MICtoMIDI-macOS-universal-unsigned
           path: MICtoMIDI-macOS-universal-unsigned.zip
+      - name: Build installer package (.pkg)
+        run: |
+          VERSION=$(sed -n 's/^project(MICtoMIDI VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          packaging/macos/build-pkg.sh build/plugin/MICtoMIDI_artefacts/Release "$VERSION" "$GITHUB_WORKSPACE/MICtoMIDI-$VERSION-macOS-unsigned.pkg"
+          echo "PKG=$GITHUB_WORKSPACE/MICtoMIDI-$VERSION-macOS-unsigned.pkg" >> "$GITHUB_ENV"
+      - name: Test-install the package
+        run: |
+          # pluginval left a per-user AU copy behind; the installer should remove it.
+          ls ~/Library/Audio/Plug-Ins/Components/ || true
+          sudo installer -pkg "$PKG" -target /
+          for f in /Applications/MICtoMIDI.app/Contents/MacOS/MICtoMIDI \
+                   /Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3/Contents/MacOS/MICtoMIDI \
+                   /Library/Audio/Plug-Ins/Components/MICtoMIDI.component/Contents/MacOS/MICtoMIDI; do
+            echo "$f: $(lipo -archs "$f")"
+          done
+          # Old per-user copy removal depends on a logged-in console user, which CI may not have.
+          if [ -e ~/Library/Audio/Plug-Ins/Components/MICtoMIDI.component ]; then
+            echo "note: per-user AU copy still present (console user: $(stat -f%Su /dev/console))"
+          fi
+          test -z "$(xattr -p com.apple.quarantine /Applications/MICtoMIDI.app 2>/dev/null)"
+          pkgutil --pkgs | grep com.mictomidi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MICtoMIDI-macOS-installer-unsigned
+          path: ${{ env.PKG }}
