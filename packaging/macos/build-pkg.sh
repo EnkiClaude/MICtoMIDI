@@ -43,12 +43,19 @@ make_component_plist () {
     local root="$1" plist="$2"
     pkgbuild --analyze --root "$root" "$plist"
     local i=0
+    # Set a bool key, adding it when pkgbuild --analyze didn't write it
+    # (it omits some keys for non-app bundles such as .vst3).
+    set_bool () {
+        /usr/libexec/PlistBuddy -c "Set :$1 $2" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :$1 bool $2" "$plist"
+    }
     while /usr/libexec/PlistBuddy -c "Print :$i" "$plist" >/dev/null 2>&1; do
-        /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist"
-        /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" "$plist" 2>/dev/null \
-            || /usr/libexec/PlistBuddy -c "Add :$i:BundleIsVersionChecked bool false" "$plist"
+        set_bool "$i:BundleIsRelocatable" false
+        set_bool "$i:BundleIsVersionChecked" false
         i=$((i + 1))
     done
+    echo "--- $plist"
+    /usr/libexec/PlistBuddy -c "Print" "$plist"
 }
 
 build_component () {
