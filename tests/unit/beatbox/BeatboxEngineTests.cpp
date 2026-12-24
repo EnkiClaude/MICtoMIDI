@@ -5,9 +5,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace m2m;
@@ -400,6 +402,137 @@ TEST_CASE ("BeatboxEngine: calibration workflow", "[beatbox][engine]")
     CHECK_FALSE (e2->isCalibrationUsable());
     CHECK_FALSE (e2->usingCalibratedClassifier());
     CHECK (noteOns (fallback).size() == expectNotes.size());
+}
+
+namespace
+{
+    /** A calibration string with `n` captured examples of `sound` as class `cls`. */
+    std::string makeCalibrationText (DrumClass cls, SynthDrum sound, int n, std::uint64_t seed)
+    {
+        auto e = makeEngine();
+        Rng rng (seed);
+        e->beginCalibration (cls);
+        std::vector<float> audio;
+        for (int i = 0; i < n; ++i)
+        {
+            auto a = isolated (sound, rng, -12.0f, 12000);
+            audio.insert (audio.end(), a.begin(), a.end());
+        }
+        run (*e, audio, 256, false);
+        e->endCalibration();
+        MidiEventBuffer b;
+        b.reserve (8);
+        e->process (audio.data(), 0, b);
+        return e->getCalibrationString();
+    }
+}
+
+TEST_CASE ("BeatboxEngine: calibration generation (applied / pending)", "[beatbox][engine]")
+{
+    const auto kicks = makeCalibrationText (DrumClass::Kick, SynthDrum::Kick, 4, 11);
+    const auto hats = makeCalibrationText (DrumClass::ClosedHat, SynthDrum::ClosedHat, 3, 12);
+    REQUIRE (kicks != hats);
+
+    MidiEventBuffer b;
+    b.reserve (8);
+    const float none = 0.0f;
+
+    auto e = makeEngine();
+    CHECK (e->requestedCalibrationGeneration() == 0);
+    CHECK (e->calibrationGeneration() == 0);
+    CHECK_FALSE (e->isCalibrationPending());
+
+    // A failed parse changes nothing.
+    CHECK_FALSE (e->setCalibrationString ("garbage"));
+    CHECK (e->requestedCalibrationGeneration() == 0);
+    CHECK_FALSE (e->isCalibrationPending());
+
+    // Pending until the audio thread's next process().
+    REQUIRE (e->setCalibrationString (kicks));
+    CHECK (e->requestedCalibrationGeneration() == 1);
+    CHECK (e->calibrationGeneration() == 0);
+    CHECK (e->isCalibrationPending());
+    CHECK (e->getCalibrationString() == kicks); // visible before it is applied
+    CHECK (e->calibrationExampleCount (DrumClass::Kick) == 0);
+    e->process (&none, 0, b);
+    CHECK (e->calibrationGeneration() == 1);
+    CHECK_FALSE (e->isCalibrationPending());
+    CHECK (e->calibrationExampleCount (DrumClass::Kick) == 4);
+    CHECK (e->getCalibrationString() == kicks);
+
+    // Two loads before the audio thread runs: the last one wins.
+    REQUIRE (e->setCalibrationString (hats));
+    REQUIRE (e->setCalibrationString (kicks));
+    CHECK (e->requestedCalibrationGeneration() == 3);
+    e->process (&none, 0, b);
+    CHECK (e->calibrationGeneration() == 3);
+    CHECK (e->getCalibrationString() == kicks);
+
+    // A command queued before the load is applied after it (same order as
+    // the calls) and must not publish the old calibration over the new one.
+    e->clearCalibration (DrumClass::OpenHat); // no-op change, marks the snapshot dirty
+    REQUIRE (e->setCalibrationString (hats));
+    CHECK (e->getCalibrationString() == hats);
+    e->process (&none, 0, b);
+    CHECK_FALSE (e->isCalibrationPending());
+    CHECK (e->getCalibrationString() == hats);
+    CHECK (e->calibrationExampleCount (DrumClass::Kick) == 0);
+    CHECK (e->calibrationExampleCount (DrumClass::ClosedHat) == 3);
+
+    // prepare() applies it too (audio not running).
+    REQUIRE (e->setCalibrationString (kicks));
+    e->prepare (sr, 512);
+    CHECK_FALSE (e->isCalibrationPending());
+    CHECK (e->getCalibrationString() == kicks);
+}
+
+TEST_CASE ("BeatboxEngine: a loaded calibration is never hidden by a stale publish (threads)", "[beatbox][engine]")
+{
+    const auto kicks = makeCalibrationText (DrumClass::Kick, SynthDrum::Kick, 4, 21);
+    const auto hats = makeCalibrationText (DrumClass::ClosedHat, SynthDrum::ClosedHat, 3, 22);
+
+    auto e = makeEngine();
+    std::atomic<bool> stop { false };
+    std::thread audio ([&]
+    {
+        MidiEventBuffer b;
+        b.reserve (64);
+        std::vector<float> silence (64, 0.0f);
+        while (! stop.load (std::memory_order_relaxed))
+        {
+            b.clear();
+            e->process (silence.data(), 64, b);
+        }
+    });
+
+    // Loads arrive back to back, each after a few commands (they make the
+    // audio thread re-publish its calibration), so loads keep landing while
+    // the audio thread is about to publish the previous one. Right after
+    // each load getCalibrationString() must return it.
+    int stale = 0;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const auto& text = (i % 2 == 0) ? kicks : hats;
+        for (int c = 0; c < 4; ++c)
+            e->clearCalibration (DrumClass::OpenHat);
+        REQUIRE (e->setCalibrationString (text));
+        if (e->getCalibrationString() != text)
+            ++stale;
+    }
+
+    // ... and the last one is applied and stays visible.
+    const auto gen = e->requestedCalibrationGeneration();
+    int neverApplied = 0;
+    for (int spins = 0; e->calibrationGeneration() < gen && spins < 20000000; ++spins)
+        std::this_thread::yield();
+    if (e->calibrationGeneration() < gen)
+        ++neverApplied;
+    if (e->getCalibrationString() != hats)
+        ++stale;
+    stop = true;
+    audio.join();
+    CHECK (stale == 0);
+    CHECK (neverApplied == 0);
 }
 
 TEST_CASE ("BeatboxEngine: mapping, channel, gate and telemetry", "[beatbox][engine]")

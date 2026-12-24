@@ -180,8 +180,8 @@ configure the engines from plugin parameter values with the shared
 
 ### Detector choice (melody)
 
-`MelodyParams::detector` defaults to MPM. Measured on all 23 melody
-scenarios (48 kHz, block 256, defaults otherwise):
+`MelodyParams::detector` defaults to MPM. Measured on the 23 melody
+scenarios that existed then (48 kHz, block 256, defaults otherwise):
 
 | | YIN | MPM |
 |---|---|---|
@@ -512,6 +512,16 @@ the plugin. Parameter values are the plugin's real values (dB, Hz, ms,
 choice index, 0/1). If the recorder's buffers overflowed (`droppedSamples` >
 0: the writer thread stalled for more than ~4 s) the missing audio is
 silence in `take.wav` and the replay is not expected to match.
+
+Edge cases (checked by `m2m_take_test`, run by ctest): a host
+`prepareToPlay` during a take (e.g. a sample rate change) ends and saves it
+at the rate it was recorded at; the next take uses the new rate. If the
+take folder can't be created (missing or unwritable Music folder, a file in
+the way, a too-long path) `Record take` shows the reason and records
+nothing. If writing `take.wav` fails mid-take (disk full) the incomplete
+take is deleted and reported as an error; to exercise that path, point
+`M2M_TAKE_TEST_SMALL_DIR` at a small file system (e.g. a 256 KB tmpfs)
+when running `m2m_take_test`.
 
 ### Report (`--report`)
 

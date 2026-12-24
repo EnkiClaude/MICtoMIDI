@@ -10,9 +10,10 @@ How to set everything up is in [ableton-setup.md](ableton-setup.md); the
 routing steps are the same as before.
 
 **Use the standalone app (section E) for the Melody tests for now.** It is
-confirmed to work in Live; the VST3 did not appear in Live in the first test
-and is being looked at separately. If the plugin does show up for you, run
-section A as well and say so in your report.
+confirmed to work in Live. The VST3 did not appear in Live in the first test,
+before the installer existed; the installer now puts the plug-ins where Live
+looks. If the plugin shows up for you, run section A as well and say so in
+your report.
 
 ## 0. Get the build
 
@@ -23,8 +24,9 @@ unsigned, so open it with **right-click → Open → Open**. Full steps:
 
 - [ ] The installer opens (via right-click → Open) and completes.
 - [ ] MICtoMIDI.app is in Applications and opens without any Terminal commands.
-- [ ] After a rescan, Live lists MICtoMIDI under **VST3**: yes / no (write down which)
+- [ ] After a rescan (hold Option, click Rescan), Live lists MICtoMIDI under **VST3**: yes / no
 - [ ] …and under **AU**: yes / no
+- [ ] Your Mac: Apple Silicon / Intel (the installer is universal; both should work)
 
 Or build it yourself:
 
@@ -34,9 +36,10 @@ cmake --build build
 packaging/macos/build-pkg.sh build/plugin/MICtoMIDI_artefacts/Release 0.1.0 MICtoMIDI.pkg
 ```
 
-The zip artifact (**MICtoMIDI-macOS-universal-unsigned**) is still produced for
-manual installs; files copied from it need
-`xattr -dr com.apple.quarantine <file>` before macOS will load them.
+(Developers only: the zip artifact **MICtoMIDI-macOS-universal-unsigned**
+holds the bare app and plug-ins; files copied from it by hand need
+`xattr -dr com.apple.quarantine <file>` before macOS will load them. The
+installer doesn't need this.)
 
 ## A. Plugin route (instrument + sidechain)
 
@@ -76,10 +79,11 @@ Select **Melody**. Track 3: a simple synth.
 - [ ] Change **Channel** to 2: track 3 still plays if it listens to all channels
       (and stops if you set track 3 to channel 1 only).
 - [ ] Move **Min freq** from 80 Hz to 150 Hz: the latency readout in the header
-      (and under the slider) goes down.
+      (and under the slider) goes down a little (about 22 → 19 ms).
 - [ ] Open **Advanced**: Hysteresis, Min stable (and Min note under Notes) are
-      greyed out and say "Stability sets …". Switch on **Manual**: they become
-      editable and the Stability slider greys out. Raise **Hysteresis**:
+      greyed out, say "Set by Stability" and show the values Stability uses
+      (move Stability: they follow). Switch on **Manual**: they become
+      editable, show your own values, and the Stability slider greys out. Raise **Hysteresis**:
       vibrato is even less likely to change the note. Switch Manual off again.
 
 - [ ] While a note is held, click **Beatbox**: the note stops immediately (no stuck note).
@@ -150,15 +154,17 @@ Select **Beatbox**. Track 3: a **Drum Rack** (any kit).
    “t” sounds (Beatbox) on the beat for a few bars.
 3. Zoom in and compare where the audio transient and the MIDI note start.
 
-- Melody mode: header latency ____ ms; measured audio → MIDI offset ____ ms
-- Beatbox mode: header latency ____ ms; measured audio → MIDI offset ____ ms
+- Melody mode: header latency ____ ms (expected about 22 ms at the defaults,
+  27 ms with Note lock); measured audio → MIDI offset ____ ms
+- Beatbox mode: header latency ____ ms (expected about 19 ms); measured
+  audio → MIDI offset ____ ms
 - [ ] Does Live shift the recorded MIDI to make up for the reported latency?
       (Offset roughly 0 = yes; offset ≈ the header value = no.)
 - Live's audio buffer size during the test: ____ samples
 
 ## E. Standalone route (virtual MIDI port)
 
-1. Open `MICtoMIDI.app` (in `build/plugin/MICtoMIDI_artefacts/Release/Standalone/`).
+1. Open `MICtoMIDI.app` from **Applications** (installed by the .pkg).
    Allow microphone access when macOS asks.
 2. **Options → Audio/MIDI Settings**: choose your mic as the input.
 3. The top-right should say **MIDI out: virtual port "MICtoMIDI"**.

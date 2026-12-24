@@ -32,8 +32,9 @@ ParamSlider::ParamSlider (APVTS& state, const juce::String& paramId, const juce:
 
     attachment = std::make_unique<APVTS::SliderAttachment> (state, paramId, slider);
 
-    if (auto* p = state.getParameter (paramId))
-        slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
+    param = state.getParameter (paramId);
+    if (param != nullptr)
+        slider.setDoubleClickReturnValue (true, (double) param->convertFrom0to1 (param->getDefaultValue()));
 }
 
 void ParamSlider::setHint (const juce::String& text, juce::Colour colour)
@@ -49,13 +50,26 @@ void ParamSlider::setHint (const juce::String& text, juce::Colour colour)
     }
 }
 
-void ParamSlider::setLocked (bool locked, const juce::String& why)
+void ParamSlider::setLocked (bool locked, const juce::String& why, std::optional<double> shownValue)
 {
-    if (slider.isEnabled() == locked)
+    const bool wasLocked = ! slider.isEnabled();
+    if (wasLocked != locked)
     {
         slider.setEnabled (! locked);
         slider.setAlpha (locked ? 0.38f : 1.0f);
         label.setAlpha (locked ? 0.55f : 1.0f);
+    }
+
+    // dontSendNotification: the attachment only writes the parameter from
+    // slider listener callbacks, so these calls change the display only.
+    // (Slider::setValue is a no-op when the snapped value is unchanged.)
+    if (locked && shownValue.has_value())
+    {
+        slider.setValue (*shownValue, juce::dontSendNotification);
+    }
+    else if (wasLocked && ! locked && param != nullptr)
+    {
+        slider.setValue ((double) param->convertFrom0to1 (param->getValue()), juce::dontSendNotification);
     }
     setHint (locked ? why : juce::String());
 }
