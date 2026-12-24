@@ -431,6 +431,33 @@ int main (int argc, char** argv)
         folder.moveFileTo (dir.getChildFile ("beatbox"));
     }
 
+    // --- a restored calibration is saved unchanged, before and after the
+    //     audio thread has applied it (hosts often save right after loading)
+    {
+        const auto calibrationInState = [&p]
+        {
+            juce::MemoryBlock block;
+            p.getStateInformation (block);
+            const auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+            const auto* calib = xml != nullptr ? xml->getChildByName ("Calibration") : nullptr;
+            return calib != nullptr ? calib->getStringAttribute ("data") : juce::String();
+        };
+        const auto calibrated = p.getCalibrationString();
+        juce::MemoryBlock saved;
+        p.getStateInformation (saved);
+        p.clearAllCalibration();
+        host.silence (0.05);
+        const auto cleared = p.getCalibrationString();
+
+        p.setStateInformation (saved.getData(), (int) saved.getSize());
+        const auto beforeAudio = calibrationInState();
+        host.silence (0.05);
+        const auto afterAudio = calibrationInState();
+        check (calibrated.contains ("kick") && ! cleared.contains ("kick") && beforeAudio == calibrated
+                   && afterAudio == calibrated && p.calibrationExampleCount (m2m::DrumClass::Kick) > 0,
+               "restored calibration is saved unchanged before and after the audio thread applies it");
+    }
+
     // --- mode switch during a take (beatbox -> melody) -----------------------
     {
         using namespace m2m::smoke;
