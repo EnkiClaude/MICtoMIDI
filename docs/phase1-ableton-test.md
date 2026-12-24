@@ -78,8 +78,9 @@ Select **Melody**. Track 3: a simple synth.
 - [ ] Move **Min freq** from 80 Hz to 150 Hz: the latency readout in the header
       (and under the slider) goes down.
 - [ ] Open **Advanced**: Hysteresis, Min stable (and Min note under Notes) are
-      greyed out and say "Stability sets …". Switch on **Manual**: they become
-      editable and the Stability slider greys out. Raise **Hysteresis**:
+      greyed out, say "Set by Stability" and show the values Stability uses
+      (move Stability: they follow). Switch on **Manual**: they become
+      editable, show your own values, and the Stability slider greys out. Raise **Hysteresis**:
       vibrato is even less likely to change the note. Switch Manual off again.
 
 - [ ] While a note is held, click **Beatbox**: the note stops immediately (no stuck note).

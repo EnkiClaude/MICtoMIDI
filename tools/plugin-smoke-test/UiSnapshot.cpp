@@ -8,6 +8,7 @@
 #include "PluginProcessor.h"
 #include "Parameters.h"
 #include "Signals.h"
+#include "ui/Controls.h"
 
 #include <m2m/melody/Stability.h>
 
@@ -57,6 +58,22 @@ juce::Button* findButton (juce::Component& c, const juce::String& text)
         return b;
     for (auto* child : c.getChildren())
         if (auto* found = findButton (*child, text))
+            return found;
+    return nullptr;
+}
+
+/** The value slider of the visible ParamSlider row labelled `labelText`. */
+juce::Slider* findParamSlider (juce::Component& c, const juce::String& labelText)
+{
+    if (auto* row = dynamic_cast<m2m::ui::ParamSlider*> (&c))
+    {
+        for (auto* child : row->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (child); l != nullptr && l->getText() == labelText)
+                return &row->getSlider();
+        return nullptr;
+    }
+    for (auto* child : c.getChildren())
+        if (auto* found = findParamSlider (*child, labelText))
             return found;
     return nullptr;
 }
@@ -195,6 +212,59 @@ int main (int argc, char** argv)
         ok &= snapshot (p, s, dir.getChildFile ("melody-manual-advanced.png"), w, h, "Advanced");
         setParam (p, m2m::params::id::melManual, 0.0f);
         setParam (p, m2m::params::id::melFollow, 0.0f);
+
+        // Greyed (macro-driven) sliders show the value the macro applies,
+        // without writing the stored parameters; Manual shows the stored ones.
+        // Stored values are set away from every macro value on purpose.
+        using namespace m2m::params;
+        const std::array<std::pair<const char*, float>, 3> stored { { { id::melHysteresis, 120.0f },
+                                                                      { id::melMinStableMs, 50.0f },
+                                                                      { id::melMinNoteMs, 100.0f } } };
+        for (auto [pid, v] : stored)
+            setParam (p, pid, v);
+        for (const float amount : { 0.0f, 0.4f, 0.8f })
+        {
+            setParam (p, id::melStability, amount);
+            const auto m = m2m::applyStability ({}, amount);
+            for (const bool manual : { false, true })
+            {
+                setParam (p, id::melManual, manual ? 1.0f : 0.0f);
+                const auto name = juce::String ("melody-stability-") + juce::String (juce::roundToInt (amount * 100.0f))
+                                  + (manual ? "-manual.png" : "-macro.png");
+                bool shown = true;
+                ok &= snapshot (p, s, dir.getChildFile (name), w, h, "Advanced", [&] (juce::Component& ed)
+                {
+                    const std::array<std::pair<const char*, double>, 3> expected { {
+                        { "Hysteresis", manual ? 120.0 : (double) m.changeHysteresisCents },
+                        { "Min stable", manual ? 50.0 : (double) m.minStableMs },
+                        { "Min note", manual ? 100.0 : (double) m.minNoteMs } } };
+                    for (auto [label, want] : expected)
+                    {
+                        auto* sl = findParamSlider (ed, label);
+                        const bool match = sl != nullptr && std::abs (sl->getValue() - want) <= 0.5
+                                           && sl->isEnabled() == manual;
+                        if (! match)
+                            std::cout << "  " << label << ": shows " << (sl ? sl->getValue() : -1.0) << ", expected "
+                                      << want << "\n";
+                        shown &= match;
+                    }
+                });
+                bool untouched = true;
+                for (auto [pid, v] : stored)
+                    untouched &= std::abs (p.getState().getRawParameterValue (pid)->load() - v) < 1.0e-3f;
+                std::cout << (shown && untouched ? "PASS" : "FAIL") << " stability "
+                          << juce::roundToInt (amount * 100.0f) << " %, manual " << (manual ? "on" : "off")
+                          << ": sliders show the " << (manual ? "stored" : "macro") << " values"
+                          << (untouched ? "" : " (stored values CHANGED)") << "\n";
+                ok &= shown && untouched;
+            }
+        }
+        setParam (p, id::melManual, 0.0f);
+        for (auto pid : { id::melHysteresis, id::melMinStableMs, id::melMinNoteMs })
+        {
+            auto* param = p.getState().getParameter (pid);
+            param->setValueNotifyingHost (param->getDefaultValue());
+        }
         setParam (p, m2m::params::id::melStability, m2m::kStabilityDefault);
     }
 
