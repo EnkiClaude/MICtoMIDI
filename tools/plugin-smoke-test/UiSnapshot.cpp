@@ -369,6 +369,17 @@ int main (int argc, char** argv)
         ok &= snapshot (p, {}, dir.getChildFile ("take-saved-beatbox-min.png"), MicToMidiEditor::minWidth,
                         MicToMidiEditor::minHeight);
         setParam (p, m2m::params::id::mode, 0.0f);
+
+        // The take folder cannot be created (a file is in the way): error panel.
+        const auto blocker = dir.getChildFile ("takes-blocker");
+        blocker.replaceWithText ("x");
+        p.getTakeRecorder().setTakesRoot (blocker.getChildFile ("MICtoMIDI Takes"));
+        ok &= snapshot (p, s, dir.getChildFile ("take-error.png"), w, h, "Record take");
+        ok &= snapshot (p, s, dir.getChildFile ("take-error-min.png"), MicToMidiEditor::minWidth,
+                        MicToMidiEditor::minHeight, "Record take");
+        ok &= ! p.getTakeRecorder().isActive();
+        blocker.deleteFile();
+        p.getTakeRecorder().setTakesRoot (dir.getChildFile ("takes"));
     }
 
     p.releaseResources();

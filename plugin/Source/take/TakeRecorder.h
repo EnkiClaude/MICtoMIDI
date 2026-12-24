@@ -146,6 +146,7 @@ private:
     void run() override;
     void endFromNonAudioThread();
     void writeAudioUpTo (int available);
+    void writeToWav (const float* samples, int n);
     void finalise (bool sawStart);
     bool writeFiles (juce::String& error);
     void pushEvent (const Event& e) noexcept;
@@ -186,6 +187,7 @@ private:
     std::vector<std::int64_t> flushes;
     std::vector<std::pair<std::int64_t, std::int64_t>> gaps; // pos, count (pending)
     std::int64_t written = 0;
+    bool wavWriteFailed = false;
     std::int64_t stopPos = -1;
     StartInfo writerStart;
 
