@@ -16,26 +16,27 @@ section A as well and say so in your report.
 
 ## 0. Get the build
 
-Build it yourself:
+Easiest: install the **.pkg** from the latest CI run (Actions tab → CI → the
+newest run → *Artifacts* → **MICtoMIDI-macOS-installer-unsigned**). It's
+unsigned, so open it with **right-click → Open → Open**. Full steps:
+[ableton-setup.md → Installing](ableton-setup.md#installing-mac).
+
+- [ ] The installer opens (via right-click → Open) and completes.
+- [ ] MICtoMIDI.app is in Applications and opens without any Terminal commands.
+- [ ] After a rescan, Live lists MICtoMIDI under **VST3**: yes / no (write down which)
+- [ ] …and under **AU**: yes / no
+
+Or build it yourself:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 cmake --build build
+packaging/macos/build-pkg.sh build/plugin/MICtoMIDI_artefacts/Release 0.1.0 MICtoMIDI.pkg
 ```
 
-…or download the `MICtoMIDI-macOS-universal-unsigned` artifact from the latest CI run
-on GitHub (Actions tab → CI → the run → Artifacts).
-
-Install:
-
-```sh
-cp -R build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3 ~/Library/Audio/Plug-Ins/VST3/
-cp -R build/plugin/MICtoMIDI_artefacts/Release/AU/MICtoMIDI.component ~/Library/Audio/Plug-Ins/Components/
-```
-
-The build isn't code-signed yet. If macOS blocks it, run
-`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3`
-(and the same for the `.component` and the standalone `.app`).
+The zip artifact (**MICtoMIDI-macOS-universal-unsigned**) is still produced for
+manual installs; files copied from it need
+`xattr -dr com.apple.quarantine <file>` before macOS will load them.
 
 ## A. Plugin route (instrument + sidechain)
 

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Remove an older per-user copy (from the manual zip install) so hosts don't
+# see two MICtoMIDI VST3s. Only touches MICtoMIDI's own bundle.
+USER_NAME="$(stat -f%Su /dev/console 2>/dev/null || true)"
+if [[ -n "$USER_NAME" && "$USER_NAME" != "root" ]]; then
+    USER_HOME="$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    OLD="$USER_HOME/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3"
+    if [[ -n "$USER_HOME" && -d "$OLD" ]]; then
+        rm -rf "$OLD"
+    fi
+fi
+exit 0
