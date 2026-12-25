@@ -11,7 +11,7 @@ jobs:
     name: Core library + unit tests + m2m-cli (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Configure
@@ -41,7 +41,7 @@ jobs:
           else
             echo "tests/corpus/takes has no takes with truth.json yet: skipped"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: m2m-eval-reports
@@ -51,7 +51,7 @@ jobs:
     name: Core library + gates with clang (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Ninja + clang
         run: sudo apt-get update && sudo apt-get install -y ninja-build clang
       - name: Configure
@@ -65,7 +65,7 @@ jobs:
     name: Plugin build + pluginval (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install JUCE dependencies
         run: |
           sudo apt-get update
@@ -93,7 +93,7 @@ jobs:
     name: Plugin build + pluginval (macOS universal)
     runs-on: macos-latest   # Apple Silicon runner; builds a universal (arm64 + x86_64) binary
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Ninja
         run: brew install ninja || true
       - name: Configure
@@ -127,7 +127,7 @@ jobs:
         run: |
           cd build/plugin/MICtoMIDI_artefacts/Release
           zip -qry "$GITHUB_WORKSPACE/MICtoMIDI-macOS-universal-unsigned.zip" VST3 AU Standalone
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: MICtoMIDI-macOS-universal-unsigned
           path: MICtoMIDI-macOS-universal-unsigned.zip
@@ -152,7 +152,7 @@ jobs:
           fi
           test -z "$(xattr -p com.apple.quarantine /Applications/MICtoMIDI.app 2>/dev/null)"
           pkgutil --pkgs | grep com.mictomidi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: MICtoMIDI-macOS-installer-unsigned
           path: ${{ env.PKG }}
@@ -160,13 +160,30 @@ jobs:
   windows:
     name: Core + plugin build, gates, pluginval (Windows x64, MSVC)
     runs-on: windows-latest
-    # Ninja + the MSVC developer environment (ilammy/msvc-dev-cmd): the same
-    # single-config layout (build/.../Release/...) as the Linux and macOS jobs.
+    # Ninja + the MSVC developer environment: the same single-config layout
+    # (build/.../Release/...) as the Linux and macOS jobs. The environment is
+    # set up with vswhere + vcvars64.bat directly (no third-party action), and
+    # exported to later steps through GITHUB_ENV.
     steps:
-      - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - uses: actions/checkout@v6
+      - name: MSVC developer environment (x64)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "No Visual Studio with the x64 C++ tools found" }
+          Write-Host "Visual Studio: $vs"
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          $lines = cmd /c "`"$vcvars`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
+          foreach ($line in $lines) {
+            # Export only what vcvars added or changed (PATH, INCLUDE, LIB, ...).
+            if ($line -match '^([^=]+)=(.*)$' -and [Environment]::GetEnvironmentVariable($matches[1]) -ne $matches[2]) {
+              "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+      - name: Show compiler
+        run: where.exe cl
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -225,11 +242,11 @@ jobs:
           Copy-Item build/plugin/MICtoMIDI_artefacts/Release/Standalone/MICtoMIDI.exe $out/
           Copy-Item packaging/windows/INSTALL.txt $out/
           Get-ChildItem -Recurse $out | Select-Object FullName, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: MICtoMIDI-windows-x64
           path: MICtoMIDI-windows-x64/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: windows-gate-compare
