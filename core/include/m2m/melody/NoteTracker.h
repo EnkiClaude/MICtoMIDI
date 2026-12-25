@@ -216,6 +216,7 @@ private:
     float leapBand() const noexcept;
     bool turnedBefore (std::int64_t leapStart, int side) const noexcept;
     int approachOf (float median, std::int64_t now) const noexcept;
+    bool pendingInsideVibrato (float centre, float extent) const noexcept;
     int vibratoLeap (const TrackerFrame& f, std::int64_t age, TrackerEvent* out) noexcept;
 
     // Raw pitches of the current run of usable frames (Free mode stability).
