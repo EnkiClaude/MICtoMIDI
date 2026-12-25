@@ -16,7 +16,7 @@ namespace m2m
     - Pick the first key maximum >= k * (highest key maximum), k = 0.9 default.
     - Parabolic interpolation; confidence = the interpolated peak ("clarity").
 
-    Window: pitchWindowSize (sampleRate, minHz) = 2 * maxLag samples. */
+    Window: mpmWindowSize (sampleRate, minHz) = ceil (1.4 * maxLag) samples. */
 class MpmDetector final : public IPitchDetector
 {
 public:

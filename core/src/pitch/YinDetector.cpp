@@ -36,7 +36,7 @@ void YinDetector::prepare (double sampleRate, float lowestMinHz)
 
 void YinDetector::setRange (float newMinHz, float newMaxHz) noexcept
 {
-    const auto r = pitchdetail::computeRange (sr, lowestHz, newMinHz, newMaxHz);
+    const auto r = pitchdetail::computeRange (sr, lowestHz, newMinHz, newMaxHz, 2.0);
     minHz = r.minHz;
     maxHz = r.maxHz;
     maxLag = r.maxLag;

@@ -22,14 +22,15 @@ struct Range
     int minLag, maxLag, window;
 };
 
-inline Range computeRange (double sr, float lowestHz, float minHzIn, float maxHzIn) noexcept
+/** windowLags: window length in multiples of maxLag (YIN 2, MPM kMpmWindowLags). */
+inline Range computeRange (double sr, float lowestHz, float minHzIn, float maxHzIn, double windowLags) noexcept
 {
     Range r {};
     const float nyqLimit = static_cast<float> (sr * 0.25);
     r.minHz = std::isfinite (minHzIn) ? std::clamp (minHzIn, lowestHz, nyqLimit / 1.5f) : lowestHz;
     r.maxHz = std::isfinite (maxHzIn) ? std::clamp (maxHzIn, r.minHz * 1.5f, nyqLimit) : nyqLimit;
     r.maxLag = pitchMaxLag (sr, r.minHz);
-    r.window = 2 * r.maxLag;
+    r.window = static_cast<int> (std::ceil (windowLags * r.maxLag));
     r.minLag = std::max (2, static_cast<int> (std::floor (sr / static_cast<double> (r.maxHz))));
     return r;
 }

@@ -98,7 +98,7 @@ use the plugin instead.
 - Only want notes from a key: set **Scale** and **Root**.
 - **Min freq** decides how low it listens. Lower values make every note a bit
   later (the latency is shown right under it). If you only sing above ~150 Hz,
-  raising it saves a few milliseconds (about 22 → 19 ms).
+  raising it saves a few milliseconds (about 18 → 16 ms).
 
 ## If it's hard to hold a steady note
 
@@ -111,8 +111,8 @@ note. MICtoMIDI can then play extra, unwanted notes. Try these, in order:
 2. **Turn Stability up** (the *Steady notes* panel above the pitch trace,
    *Loose ↔ Tight*). Tighter means your pitch must move further and longer
    before the note changes. It costs a little delay: the panel shows the
-   latency (about 22 ms at the default 40 %, about 32 ms fully Tight;
-   with Note lock about 27 ms and 42 ms).
+   latency (about 18 ms at the default 40 %, about 28 ms fully Tight;
+   with Note lock about 23 ms and 38 ms).
 3. **Try Note lock** (*Note lock — one note per syllable*). Each sung
    syllable now gives exactly one note, picked once your pitch has settled.
    While you hold it, wobbling never changes it. To play the next note,
@@ -187,10 +187,10 @@ The header shows how long MICtoMIDI waits before it can decide on a note
 
 | | Latency |
 |---|---|
-| Melody, Follow pitch | about 22 ms |
-| Melody, Note lock | about 27 ms |
-| Melody, Stability fully Tight | about 32 ms (Note lock: about 42 ms) |
-| Melody, Stability fully Loose | about 19 ms |
+| Melody, Follow pitch | about 18 ms |
+| Melody, Note lock | about 23 ms |
+| Melody, Stability fully Tight | about 28 ms (Note lock: about 38 ms) |
+| Melody, Stability fully Loose | about 16 ms |
 | Beatbox | about 19 ms |
 
 These don't change with the sample rate or Live's buffer size, but the

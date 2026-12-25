@@ -24,8 +24,8 @@ yet tried by many people: please send a take when something goes wrong
   or calibrate it to your own sounds (a few examples per sound; saved with your
   project, exportable to a file).
 - **Latency** is reported to the host and shown in the window. With the
-  default settings: Melody about 22 ms (Note lock about 27 ms; Stability
-  fully Tight about 32 ms, or 42 ms with Note lock), Beatbox about 19 ms.
+  default settings: Melody about 18 ms (Note lock about 23 ms; Stability
+  fully Tight about 28 ms, or 38 ms with Note lock), Beatbox about 19 ms.
   These are the values `latencySamples()` reports; they do not depend on
   the sample rate or the host's buffer size (the buffer adds its own delay).
 - **Record take:** one click records what MICtoMIDI hears and the MIDI it
