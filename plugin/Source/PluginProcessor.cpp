@@ -105,6 +105,9 @@ void MicToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     samplesSinceFrame = 0;
     framePeak = 0.0f;
     sampleRateAtomic.store (sr);
+    audioSampleRate = sr;
+    keySnapshotInterval = juce::jmax (1, (int) std::lround (sr / 10.0));
+    samplesSinceKeySnapshot = 0;
 
     const int latency = engineFor (activeMode).latencySamples();
     wantedLatency.store (latency);
@@ -209,6 +212,7 @@ void MicToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
         samplePos += n;
         publishTelemetry (n, chunkPeak);
+        updateKeyDetector (n);
     }
 
     if (activeMode == Mode::Melody)
@@ -255,6 +259,41 @@ void MicToMidiProcessor::publishTelemetry (int numSamples, float chunkPeak) noex
 
     samplesSinceFrame = 0;
     framePeak = 0.0f;
+}
+
+void MicToMidiProcessor::startKeyListening() noexcept
+{
+    keyGeneration.fetch_add (1, std::memory_order_acq_rel);
+    keyListening.store (true, std::memory_order_release);
+}
+
+void MicToMidiProcessor::updateKeyDetector (int numSamples) noexcept
+{
+    // A new listening session: start from an empty histogram and send it
+    // at once (the UI clears its suggestion).
+    const auto gen = keyGeneration.load (std::memory_order_acquire);
+    if (gen != keyGenerationSeen)
+    {
+        keyGenerationSeen = gen;
+        keyDetector.reset();
+        samplesSinceKeySnapshot = keySnapshotInterval;
+    }
+    if (! keyListening.load (std::memory_order_acquire))
+        return;
+
+    // Reads the engine's telemetry only: notes and timing are untouched.
+    if (activeMode == Mode::Melody)
+        keyDetector.addMelodyFrame (melody.currentPitchMidi(), melody.activeNote() >= 0,
+                                    (double) numSamples / audioSampleRate);
+
+    samplesSinceKeySnapshot += numSamples;
+    if (samplesSinceKeySnapshot < keySnapshotInterval)
+        return;
+    samplesSinceKeySnapshot = 0;
+    m2m::KeySnapshot k;
+    k.histogram = keyDetector.histogram();
+    k.generation = keyGenerationSeen;
+    keyFifo.push (k); // dropped if the editor is closed and the FIFO is full
 }
 
 void MicToMidiProcessor::drainHits() noexcept

@@ -3,6 +3,8 @@
 #include "Controls.h"
 #include "../Telemetry.h"
 
+#include <m2m/melody/KeyDetector.h>
+
 #include <array>
 
 namespace m2m::ui
@@ -82,6 +84,39 @@ private:
     std::unique_ptr<APVTS::SliderAttachment> stabilityAttachment;
 };
 
+/** "Listen for key" row in the Scale group: a Listen button, an Apply
+    button and, while listening or once there is a suggestion, a hint line
+    with the suggested key, its confidence and the runner-up. Apply sets
+    mel_scale / mel_root as normal parameter changes (with a gesture, so
+    hosts record them); nothing changes until the user presses it. */
+class KeyFinderRow final : public ControlRow
+{
+public:
+    explicit KeyFinderRow (APVTS& state);
+
+    /** Called with true / false when the user starts / stops listening. */
+    std::function<void (bool)> onListenChanged;
+
+    /** From the editor's timer: the processor's listening state and the
+        latest histogram of the current session (nullptr: none yet). */
+    void update (bool listening, const KeySnapshot* latest);
+
+    int getPreferredHeight() const override;
+    void resized() override;
+
+private:
+    void apply();
+    void refresh();
+
+    APVTS& state;
+    juce::TextButton listenButton { "Listen for key" };
+    juce::TextButton applyButton { "Apply" };
+    juce::Label hint;
+    bool listening = false;
+    bool haveSnapshot = false;
+    KeyEstimate estimate;
+};
+
 /** Melody mode: readout + trace on top, grouped controls below. */
 class MelodyPage final : public juce::Component
 {
@@ -90,6 +125,7 @@ public:
 
     void update (const NoteDisplay::State& s, double latencyMs, double sampleRate);
     void pushFrame (const TelemetryFrame& f) { trace.push (f); }
+    KeyFinderRow& getKeyFinder() noexcept { return *keyFinder; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -111,6 +147,7 @@ private:
     ParamSlider* minStable = nullptr;
     ParamSlider* bendRange = nullptr;
     ParamCombo* bendMode = nullptr;
+    KeyFinderRow* keyFinder = nullptr;
 
     juce::TextButton advancedButton { "Advanced" };
     std::array<int, 5> lastLayoutKey {};
