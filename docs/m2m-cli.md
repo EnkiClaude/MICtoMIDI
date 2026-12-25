@@ -193,10 +193,12 @@ scenarios that existed then (48 kHz, block 256, defaults otherwise):
 | CPU (mean, one core) | 1.03 % | 0.72 % |
 | 22.05 kHz | `high_range` F1 0.91 | all as at 48 kHz |
 
-MPM's normalised autocorrelation is confident once about two periods of
-the tone are in the window, YIN needs the tone in the oldest half of the
-window; that is the latency difference. `latencySamples()` reports
-window/4 (MPM) or window/2 (YIN) plus the stability wait and one hop.
+(This table predates the low-voice changes below: hop 128, MPM window
+2 periods of minHz.) MPM's normalised autocorrelation is confident about
+one to two periods of the tone after the onset, YIN needs the tone in the
+oldest half of its window; that is the latency difference.
+`latencySamples()` reports window/4 (MPM) or window/2 (YIN) plus the
+stability wait and one hop.
 Lowering `minStableMs` to 5 ms saves another ~5 ms but breaks legato steps
 and low notes (F1 0.29-0.77), so it stays at 10 ms; `medianFrames` 1 and
 `attackWindowMs` 5 gain < 0.5 ms.
@@ -236,8 +238,8 @@ plugin parameter `mel_follow`). Rules (`NoteTracker`, "Note lock"):
   the note). 1.2 keeps the rule simple to explain: "a semitone needs a new
   syllable, a whole tone does not".
 - **Latency.** `latencySamples()` = detection + max(lockSettleMs + one
-  median frame, attack window) + one hop: 26.6 ms at the defaults (Free:
-  21.6 ms). A scooped note comes later than that (until the pitch settles,
+  median frame, attack window) + one hop: 23.4 ms at the defaults (Free:
+  18.4 ms). A scooped note comes later than that (until the pitch settles,
   at most ~75 ms after the first confident frame).
 
 ### Stability macro (melody, `--set stability=`)
@@ -249,12 +251,12 @@ default, so the default position changes nothing:
 
 | amount | hysteresis | minStable | median | smoothing | minNote | lockSettle | latency Free / Lock |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 (Loose) | 45 ct | 8 ms | 1 | 0 | 30 ms | 10 ms | 18.9 / 18.9 ms |
-| 0.2 | 52 ct | 9 ms | 2 | 0 | 35 ms | 12.5 ms | 20.6 / 24.1 ms |
-| **0.4 (default)** | **60 ct** | **10 ms** | **3** | **0** | **40 ms** | **15 ms** | **21.6 / 26.6 ms** |
-| 0.6 | 70 ct | 13.3 ms | 4 | 0 | 47 ms | 20 ms | 24.9 / 31.6 ms |
-| 0.8 | 80 ct | 16.7 ms | 4 | 0 | 53 ms | 25 ms | 28.3 / 36.6 ms |
-| 1 (Tight) | 90 ct | 20 ms | 5 | 0 | 60 ms | 30 ms | 31.6 / 41.6 ms |
+| 0 (Loose) | 45 ct | 8 ms | 1 | 0 | 30 ms | 10 ms | 16.4 / 16.4 ms |
+| 0.2 | 52 ct | 9 ms | 2 | 0 | 35 ms | 12.5 ms | 17.4 / 20.9 ms |
+| **0.4 (default)** | **60 ct** | **10 ms** | **3** | **0** | **40 ms** | **15 ms** | **18.4 / 23.4 ms** |
+| 0.6 | 70 ct | 13.3 ms | 4 | 0 | 47 ms | 20 ms | 21.7 / 28.4 ms |
+| 0.8 | 80 ct | 16.7 ms | 4 | 0 | 53 ms | 25 ms | 25.1 / 33.4 ms |
+| 1 (Tight) | 90 ct | 20 ms | 5 | 0 | 60 ms | 30 ms | 28.4 / 38.4 ms |
 
 (Latency = `latencySamples()`, MPM, minHz 80, 48 kHz.) How the anchors were
 chosen (Free mode, all 26 melody scenarios, one value changed at a time):
@@ -266,8 +268,9 @@ hysteresis 100+ ct loses legato semitone steps (`major_scale_legato` F1
 20 ms / median 5) is the most a Free-mode user can get before legato and
 latency break.
 
-Measured (`eval`, all melody scenarios; F1 / false triggers per minute
-summed over scenarios / mean signed onset error):
+Measured (`eval`, all melody scenarios, before the low-voice changes
+below, so latencies are ~1-3 ms higher than now; F1 / false triggers per
+minute summed over scenarios / mean signed onset error):
 
 | mode, stability | mean F1 (50 ms) | sum FT/min | mean latency | mean F1 (100 ms window) | unsteady_sustained / _detached / _legato (50 ms) | same (100 ms) |
 |---|---:|---:|---:|---:|---|---|
@@ -293,6 +296,92 @@ note first, 60 false triggers/min); Lock 0.0 at 50 ms but 0.83 at 100 ms
 (5 of 6 notes right, ~85 ms late, no false triggers). Lock with a Tight
 Stability waits longer for every note, which only the 100 ms view rewards;
 so for Lock a low-to-default Stability is best, for Free a higher one.
+
+### Low voices (melody latency)
+
+`low_male_range` (82-131 Hz, formant vowels, 15 ms attack) started notes
+32.3 ms after the onset, over the 30 ms target. Where the time went
+(instrumented per frame, MPM, minHz 80, 48 kHz):
+
+- **Detection, ~2 of the note's own periods** (16-25 ms): before that the
+  NSDF's highest lobe is formant ringing (~500-700 Hz, confident enough to
+  be usable but never the note), and the fundamental lobe only wins once
+  about two periods of the rising tone are in the window. This depends on
+  the note's period, not on the window rule.
+- **Stability wait**: `minStableMs` 10 ms, but measured between frame times
+  on a 128-sample grid, so 4 hops = 10.7 ms; plus up to one hop of grid
+  quantisation of the first good frame.
+- **Median lag after a transient**: when the usable formant frames came
+  first, the median of 3 needed one more frame to switch to the real pitch
+  (and the mean of a two-frame history could even pick a note in between),
+  and the stability timer only started then.
+
+Changes (each measured on all melody scenarios, Free and Lock):
+
+1. **MPM window ceil(1.4 * maxLag)** instead of 2 * maxLag (YIN keeps 2).
+   The NSDF only needs the lag plus some overlap, and a shorter window holds
+   less pre-onset silence, so the fundamental is found sooner (a hard onset:
+   ~1.1 periods instead of ~1.75). 1.3 loses glide notes in Note lock, 1.4
+   to 2.0 keep every scenario exact; legato changes also come 4-6 ms sooner.
+2. **Hop 96 at 48 kHz** (was 128; scaled with the sample rate, 2 ms): the
+   10 ms waits land on whole frames and note-ons are quantised to 2 ms.
+   `NoteTracker::prepare (sr, hop)` rounds the frame-grid waits
+   (minStable, attack window, lock settle) to the nearest frame, so 10 ms at
+   44.1 kHz waits 5 hops of 88 (440 samples), not 6. Costs ~30 % more CPU
+   (MPM frames are as cheap as before: the FFT size is unchanged).
+3. **Stability timer from the raw pitch** (Free mode, Pending): when the
+   smoothed pitch moves to a new candidate, the timer starts at the first
+   frame of the unbroken run of raw (unsmoothed) pitches inside the
+   candidate's band, never before Pending began. The median still decides
+   which note; it no longer adds its lag to the wait.
+4. **PitchSmoother**: two frames a semitone or more apart give the newer
+   one, not their mean.
+
+Result (`eval`, 48 kHz, block 256; Lock scored with `--tolerance-ms 100`;
+no octave errors or wrong pitches anywhere, before or after):
+
+| scenario | Free F1 | Free latency ms | Free false/min | Lock F1 | Lock latency ms |
+|---|---|---|---|---|---|
+| `sustained_notes` | 1.000 | 19.8 → 18.0 | 0 | 1.000 | 27.3 → 26.8 |
+| `chromatic_scale` | 1.000 | 20.5 → 19.5 | 0 | 1.000 | 28.2 → 27.8 |
+| `major_scale_legato` | 1.000 | 29.3 → 23.2 | 0 | 0.857 | 37.3 → 31.6 |
+| `vibrato` | 1.000 | 18.0 → 17.3 | 0 | 1.000 | 58.9 → 42.6 |
+| `glide` | 1.000 | 19.3 → 16.5 | 0 | 1.000 | 32.6 → 27.5 |
+| `repeated_same_pitch` | 1.000 | 19.2 → 18.0 | 0 | 1.000 | 26.3 → 26.0 |
+| `weak_fundamental` | 1.000 | 22.5 → 21.6 | 0 | 1.000 | 27.8 → 27.6 |
+| `dynamics` | 1.000 | 18.2 → 17.2 | 0 | 1.000 | 25.2 → 26.0 |
+| `noisy_20db_snr` | 1.000 | 21.2 → 20.0 | 0 | 1.000 | 27.6 → 27.2 |
+| `voice_formants` | 1.000 | 21.0 → 19.3 | 0 | 1.000 | 26.8 → 26.0 |
+| **`low_male_range`** | 1.000 | **32.3 → 29.6** | 0 | 1.000 | 37.2 → 35.6 |
+| `high_range` | 1.000 | 15.1 → 14.0 | 0 | 1.000 | 21.3 → 20.6 |
+| `fast_16ths_legato` | 1.000 | 29.3 → 23.4 | 0 | 0.933 | 38.9 → 32.8 |
+| `fast_16ths_detached` | 1.000 | 21.6 → 20.9 | 0 | 1.000 | 25.6 → 24.9 |
+| `soft_rearticulation` | 0.286 | 20.0 → 19.0 | 0 | 0.909 | 42.4 → 40.6 |
+| `consonant_onsets` | 1.000 | 24.0 → 20.5 | 0 | 1.000 | 31.6 → 29.8 |
+| `pitch_drift` | 1.000 | 19.2 → 18.0 | 0 | 1.000 | 27.2 → 26.0 |
+| `tremolo_vibrato` | 1.000 | 20.2 → 18.6 | 0 | 1.000 | 37.1 → 34.6 |
+| `scoop_ups` | 0.000 | - | 60.5 | 0.833 | 85.2 → 83.6 |
+| `unsteady_sustained` | 0.385 | 20.4 → 18.8 | 80.4 | 1.000 | 36.2 → 35.0 |
+| `unsteady_melody_detached` | 0.571 | 26.1 → 21.3 | 41.1 | 1.000 | 48.9 → 47.4 |
+| `unsteady_melody_legato` | 0.409 → 0.476 | 39.0 → 31.5 | 135.9 → 118.9 | 0.857 → 0.929 | 50.9 → 47.3 |
+| `hum_50hz` / `hum_60hz` | 1.000 | 18.9 / 19.4 → 18.0 / 18.0 | 0 | 1.000 | 26.9 / 27.4 → 26.8 / 26.8 |
+| mean latency | | 22.4 → 20.1 | | | 35.6 → 33.4 |
+| mean CPU (wall clock) | | 0.68 → 0.88 % | | | 0.85 → 0.87 % |
+
+Tried and dropped: a geometric-mean NSDF normalisation (tolerates the
+attack's level change, but gives confident wrong lags at small overlaps);
+the median over the newest odd number of frames while it fills (made Lock's
+`tremolo_vibrato` 10 ms later); MPM windows 1.3 (Lock `glide` F1 0.86) and
+1.5-1.6 (low_male_range only 31-32 ms). Shorter stability waits were not
+considered: `minStableMs` is the Stability macro's to set.
+
+Off the gated settings, a few marginal outcomes flipped (they flip in both
+directions with any small timing change: e.g. Lock `glide` at minHz 50
+passes with windows 1.5 and 2.0 but not 1.4 or 1.6): minHz 50 Free
+`unsteady_sustained` 0.417 → 0.385 and Lock `glide` 1.0 → 0.857;
+44.1 kHz Free `unsteady_sustained` 0.385 → 0.357 and Lock `scoop_ups`
+0.833 → 0.667 (1.0 with a 128-sample hop). `low_male_range` is 29.6 ms at
+44.1 kHz and 29.7 ms at 96 kHz too.
 
 ## Scenarios
 
