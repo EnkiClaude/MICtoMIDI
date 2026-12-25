@@ -180,7 +180,7 @@ $ m2m-cli key unsteady_melody_detached
   key:        C major    r 0.803  confidence  66 %
   runner-up:  E minor    r 0.607
   from notes: C major    r 0.813  confidence  80 %
-  sung: 6.43 s; notes held: C D E F G A -> fits C major
+  sung: 5.31 s; notes held: C D E G A -> fits C major pentatonic
 ```
 
 `--expect-key` ("A minor", "Am", "F# major", "C"…) exits **6** unless the
