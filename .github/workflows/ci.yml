@@ -207,11 +207,14 @@ jobs:
       - name: pluginval
         # Run even when an earlier test step failed, to see every problem in one run.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # bash, not PowerShell: pluginval.exe is a GUI-subsystem program, which
+        # PowerShell starts without waiting for it (nor for its exit code).
+        shell: bash
         run: |
-          Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
-          Expand-Archive pluginval.zip -DestinationPath pluginval
-          ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process --validate build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y -opluginval pluginval.zip > /dev/null
+          ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process \
+            --validate build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3
       - name: Package unsigned build
         # Run even when an earlier test step failed, to see every problem in one run.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

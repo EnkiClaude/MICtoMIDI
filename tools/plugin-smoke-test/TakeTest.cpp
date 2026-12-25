@@ -642,7 +642,7 @@ int main (int argc, char** argv)
 
     // --- disk full while recording (optional: needs a small file system,
     //     e.g. a 256 KB tmpfs; path in M2M_TAKE_TEST_SMALL_DIR) -------------
-    if (const char* small = std::getenv ("M2M_TAKE_TEST_SMALL_DIR"); small != nullptr && *small != 0)
+    if (const auto small = juce::SystemStats::getEnvironmentVariable ("M2M_TAKE_TEST_SMALL_DIR", {}); small.isNotEmpty())
     {
         std::cout << "Disk full during a take (" << small << ")\n";
         auto& rec = p.getTakeRecorder();

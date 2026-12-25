@@ -27,7 +27,7 @@
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double hostSampleRate = 48000.0;
 constexpr int blockSize = 256;
 
 int failures = 0;
@@ -79,7 +79,7 @@ struct Host
 
     void prepare()
     {
-        plugin.prepareToPlay (sampleRate, blockSize);
+        plugin.prepareToPlay (hostSampleRate, blockSize);
         buffer.setSize (juce::jmax (plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels()), blockSize);
         pos = 0;
     }
@@ -122,7 +122,7 @@ struct Host
     void silence (double seconds, int bus = 1)
     {
         std::vector<float> s;
-        m2m::smoke::silence (s, sampleRate, seconds);
+        m2m::smoke::silence (s, hostSampleRate, seconds);
         run (s, bus);
     }
 };
@@ -190,7 +190,7 @@ int main (int argc, char** argv)
     check (desc.isInstrument, "plugin reports itself as an instrument");
 
     juce::String error;
-    auto plugin = formats.createPluginInstance (desc, sampleRate, blockSize, error);
+    auto plugin = formats.createPluginInstance (desc, hostSampleRate, blockSize, error);
     if (plugin == nullptr)
     {
         std::cerr << "Failed to instantiate: " << error << "\n";
@@ -225,19 +225,19 @@ int main (int argc, char** argv)
 
     {
         std::vector<float> s;
-        silence (s, sampleRate, 0.3);
-        harmonicTone (s, sampleRate, 220.0, 0.4);
-        silence (s, sampleRate, 0.5);
+        silence (s, hostSampleRate, 0.3);
+        harmonicTone (s, hostSampleRate, 220.0, 0.4);
+        silence (s, hostSampleRate, 0.5);
         const auto n = host.run (s, mainBus);
         check (isSequence (n, { 57 }, 1), "220 Hz on main input -> A3 (57) on/off, ch 1 (got " + describe (n) + ")");
     }
     {
         std::vector<float> s;
-        silence (s, sampleRate, 0.3);
-        harmonicTone (s, sampleRate, 220.0, 0.4);
-        silence (s, sampleRate, 0.4);
-        harmonicTone (s, sampleRate, 330.0, 0.4);
-        silence (s, sampleRate, 0.5);
+        silence (s, hostSampleRate, 0.3);
+        harmonicTone (s, hostSampleRate, 220.0, 0.4);
+        silence (s, hostSampleRate, 0.4);
+        harmonicTone (s, hostSampleRate, 330.0, 0.4);
+        silence (s, hostSampleRate, 0.5);
         const auto n = host.run (s, sidechain);
         check (isSequence (n, { 57, 64 }, 1), "220 Hz then 330 Hz on sidechain -> 57 then 64 (got " + describe (n) + ")");
     }
@@ -245,9 +245,9 @@ int main (int argc, char** argv)
     // ---- Note lock: a wandering held note is one note ------------------------------
     {
         std::vector<float> s;
-        silence (s, sampleRate, 0.3);
-        wanderingTone (s, sampleRate, 220.0, 2.5, 80.0);
-        silence (s, sampleRate, 0.5);
+        silence (s, hostSampleRate, 0.3);
+        wanderingTone (s, hostSampleRate, 220.0, 2.5, 80.0);
+        silence (s, hostSampleRate, 0.5);
 
         const auto freeNotes = host.run (s, sidechain);
         check (freeNotes.size() > 2, "Follow pitch: 220 Hz wandering +-80 ct gives several notes (got "
@@ -280,13 +280,13 @@ int main (int argc, char** argv)
         check (hi > 8192 + 2500 && lo < 8192 - 2500,
                "Pitch bend: moves both ways (" + juce::String (lo) + " .. " + juce::String (hi) + ", "
                    + juce::String ((int) b.size()) + " messages in "
-                   + juce::String ((double) s.size() / sampleRate, 1) + " s)");
+                   + juce::String ((double) s.size() / hostSampleRate, 1) + " s)");
         check (! b.empty() && b.back().second == 8192,
                "Pitch bend: ends at centre (last bend " + (b.empty() ? juce::String ("none") : juce::String (b.back().second))
                    + (b.empty() || bendNotes.empty() ? juce::String()
-                                                     : ", " + juce::String ((double) (b.back().first - bendNotes.back().pos) / sampleRate * 1000.0, 0)
+                                                     : ", " + juce::String ((double) (b.back().first - bendNotes.back().pos) / hostSampleRate * 1000.0, 0)
                                                            + " ms after the NoteOff") + ")");
-        check ((double) b.size() / ((double) s.size() / sampleRate) <= 250.0, "Pitch bend: <= 250 messages/s");
+        check ((double) b.size() / ((double) s.size() / hostSampleRate) <= 250.0, "Pitch bend: <= 250 messages/s");
         host.set ("Melody Pitch Bend", 0.0f);
         host.set ("Melody Follow", 0.0f);
         host.silence (0.1);
@@ -295,14 +295,14 @@ int main (int argc, char** argv)
     // ---- Mode switch while a note is held ----------------------------------------
     {
         std::vector<float> s;
-        silence (s, sampleRate, 0.2);
-        harmonicTone (s, sampleRate, 220.0, 1.0);
-        silence (s, sampleRate, 0.3);
+        silence (s, hostSampleRate, 0.2);
+        harmonicTone (s, hostSampleRate, 220.0, 1.0);
+        silence (s, hostSampleRate, 0.3);
         bool switched = false;
         juce::int64 switchPos = -1;
         const auto n = host.run (s, sidechain, [&] (juce::int64 offset, const std::vector<Note>& sofar)
         {
-            if (! switched && ! sofar.empty() && sofar.back().on && offset > (juce::int64) (0.5 * sampleRate))
+            if (! switched && ! sofar.empty() && sofar.back().on && offset > (juce::int64) (0.5 * hostSampleRate))
             {
                 host.set ("Mode", 1.0f); // Beatbox
                 switched = true;
@@ -328,11 +328,11 @@ int main (int argc, char** argv)
         host.prepare(); // mode is Beatbox now
         host.silence (0.2);
         std::vector<float> s;
-        silence (s, sampleRate, 0.3);
-        kick (s, sampleRate, 0.5f);
-        silence (s, sampleRate, 0.4);
-        hat (s, sampleRate);
-        silence (s, sampleRate, 0.5);
+        silence (s, hostSampleRate, 0.3);
+        kick (s, hostSampleRate, 0.5f);
+        silence (s, hostSampleRate, 0.4);
+        hat (s, hostSampleRate);
+        silence (s, hostSampleRate, 0.5);
         const auto n = host.run (s, sidechain);
         check (isSequence (n, { 36, 42 }, 10), "kick-like then hat-like burst -> 36 then 42 on ch 10 (got " + describe (n) + ")");
         check (plugin->getLatencySamples() > 0, "Beatbox mode reports latency > 0 after prepare");

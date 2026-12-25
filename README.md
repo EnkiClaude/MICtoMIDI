@@ -117,9 +117,10 @@ installer below).
 Linux needs the JUCE system packages:
 `libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev`.
 
-Windows (x64, MSVC / Visual Studio 2022): run the same commands from an
-*x64 Native Tools Command Prompt for VS 2022* (it puts `cl`, CMake and
-Ninja on the PATH; CI does the same with `ilammy/msvc-dev-cmd`). Builds the
+Windows (x64, MSVC from Visual Studio 2022 or later; CI uses the
+`windows-latest` image's Visual Studio): run the same commands from an
+*x64 Native Tools Command Prompt* (it puts `cl`, CMake and Ninja on the
+PATH; CI does the same with `ilammy/msvc-dev-cmd`). Builds the
 VST3 and the standalone `.exe` (no AU). With the Visual Studio generator
 instead of Ninja, outputs go under `Release/` subfolders per target and ctest
 needs `-C Release`. CI uploads `MICtoMIDI-windows-x64` (the `.vst3` folder,
