@@ -216,6 +216,100 @@ namespace
         return tl.finish();
     }
 
+    /** Sinusoidal vibrato track (Hz) that starts at the given phase (radians). */
+    std::vector<double> vibratoTrackPhase (double sr, double seconds, double hzValue, double cents, double rate, double phase)
+    {
+        std::vector<double> f (secondsToSamples (seconds, sr));
+        for (std::size_t i = 0; i < f.size(); ++i)
+            f[i] = hzValue * std::exp2 (cents / 1200.0 * std::sin (2.0 * 3.141592653589793 * rate * static_cast<double> (i) / sr + phase));
+        return f;
+    }
+
+    Scenario wideVibrato (double sr)
+    {
+        // Trained-singer vibrato: +-70/85/100 cents at 5.5/7/8 Hz, each
+        // combination at four start phases (onset on a zero crossing going
+        // up, on a peak, going down, on a trough). One note each.
+        Timeline tl ("wide_vibrato", sr);
+        tl.rest (0.25);
+        const int notes[] = { 60, 64, 67, 62, 57, 65 };
+        int i = 0;
+        for (double cents : { 70.0, 85.0, 100.0 })
+            for (double rate : { 5.5, 7.0, 8.0 })
+                for (int ph = 0; ph < 4; ++ph)
+                {
+                    const int n = notes[i++ % 6];
+                    const double phase = 0.5 * 3.141592653589793 * ph;
+                    auto t = renderTrack (sr, vibratoTrackPhase (sr, 1.0, hz (n), cents, rate, phase),
+                                          partials::voiceLike(), -12.0);
+                    applyEnvelope (t, sr, voiceEnv);
+                    tl.addNote (n, t);
+                    tl.rest (0.25);
+                }
+        return tl.finish();
+    }
+
+    Scenario wideVibratoBuildup (double sr)
+    {
+        // The usual way vibrato starts: its depth grows over the first 200 ms
+        // to +-70/85/100 cents at 5.5/7/8 Hz, at different start phases.
+        Timeline tl ("wide_vibrato_buildup", sr);
+        tl.rest (0.25);
+        const int notes[] = { 64, 57, 62, 67, 60, 65, 59, 63, 66 };
+        int i = 0;
+        for (double cents : { 70.0, 85.0, 100.0 })
+            for (double rate : { 5.5, 7.0, 8.0 })
+            {
+                const int n = notes[i];
+                const double phase = 0.5 * 3.141592653589793 * (i % 4);
+                std::vector<double> f (secondsToSamples (1.0, sr));
+                for (std::size_t k = 0; k < f.size(); ++k)
+                {
+                    const double tt = static_cast<double> (k) / sr;
+                    const double depth = cents * std::min (1.0, tt / 0.2);
+                    f[k] = hz (n) * std::exp2 (depth / 1200.0 * std::sin (2.0 * 3.141592653589793 * rate * tt + phase));
+                }
+                auto t = renderTrack (sr, f, partials::voiceLike(), -12.0);
+                applyEnvelope (t, sr, voiceEnv);
+                tl.addNote (n, t);
+                tl.rest (0.25);
+                ++i;
+            }
+        return tl.finish();
+    }
+
+    Scenario wideVibratoLegato (double sr)
+    {
+        // +-80 cent vibrato at 6.5 Hz (building up over the first 200 ms),
+        // continuous across whole-tone and minor-third legato steps (no
+        // level dip): one note per step.
+        Timeline tl ("wide_vibrato_legato", sr);
+        tl.rest (0.25);
+        const int notes[] = { 60, 62, 65, 67, 64, 62, 59, 62 };
+        const double noteSec = 0.6;
+        const auto perNote = secondsToSamples (noteSec, sr);
+
+        std::vector<double> f0;
+        std::vector<TruthNote> truth;
+        for (int n : notes)
+        {
+            const double start = static_cast<double> (f0.size()) / sr;
+            for (std::size_t k = 0; k < perNote; ++k)
+            {
+                const double tt = static_cast<double> (f0.size()) / sr;
+                const double depth = 80.0 * std::min (1.0, (tt + 0.02) / 0.2); // builds up over the first note
+                f0.push_back (hz (n) * std::exp2 (depth / 1200.0 * std::sin (2.0 * 3.141592653589793 * 6.5 * tt)));
+            }
+            truth.push_back ({ start, static_cast<double> (f0.size()) / sr, n });
+        }
+
+        auto sound = renderTrack (sr, f0, partials::voiceLike(), -12.0);
+        applyEnvelope (sound, sr, voiceEnv);
+        tl.addSound (sound, truth);
+        tl.rest (0.3);
+        return tl.finish();
+    }
+
     Scenario glide (double sr)
     {
         // Truth: the start note until the glide begins and the end note from
@@ -1012,6 +1106,9 @@ namespace
             { { "chromatic_scale", C::Melody, "chromatic scale C3..C5, 0.25 s notes, 0.1 s gaps" }, chromaticScale },
             { { "major_scale_legato", C::Melody, "C major scale, 0.35 s notes, no gaps (pitch steps only)" }, majorScaleLegato },
             { { "vibrato", C::Melody, "3 notes with +-50 cent vibrato at 5/6/7 Hz; one note each" }, vibrato },
+            { { "wide_vibrato", C::Melody, "36 notes with +-70/85/100 cent vibrato at 5.5/7/8 Hz from the first sample, 4 start phases each; one note each" }, wideVibrato },
+            { { "wide_vibrato_buildup", C::Melody, "9 notes whose vibrato grows over 200 ms to +-70/85/100 cents at 5.5/7/8 Hz; one note each" }, wideVibratoBuildup },
+            { { "wide_vibrato_legato", C::Melody, "+-80 cent 6.5 Hz vibrato across 7 whole-tone and minor-third legato steps; one note per step" }, wideVibratoLegato },
             { { "glide", C::Melody, "60->67 and 69->64 glides over 150 ms; scored with the glide check" }, glide },
             { { "repeated_same_pitch", C::Melody, "note 62 six times with 60-80 ms gaps" }, repeatedSamePitch },
             { { "weak_fundamental", C::Melody, "low notes whose fundamental is 20 dB below the 2nd harmonic" }, weakFundamental },

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 
 namespace m2m
 {
@@ -24,12 +25,25 @@ namespace
     constexpr double kLockCentreSeconds = 0.1;  // big-leap reference: one-pole average of the held pitch
     constexpr float kLockMaxExtraMs = 60.0f;   // not settled: choose anyway this long after the window filled
     constexpr float kLockSettleMinMs = 5.0f, kLockSettleMaxMs = 150.0f;
+
+    // Note lock with vibrato.
+    constexpr float kApproachSemis = 0.03f;    // a rise/fall this big into the settle window is an approach
+    constexpr float kApproachBothSemis = 0.1f; // both this big: it may have been either
+    constexpr float kProvisionalMs = 160.0f;   // a note reached by an approach: how long a swing back waits for the turn
+    constexpr float kVibLeapMargin = 0.2f;     // vibrato leap band: at least the extent + this (semitones)
+    constexpr float kTentativeMs = 160.0f;     // a single vibrato-like swing must be confirmed by the next within this
+    constexpr float kTurnLateMs = 125.0f;      // never-settled note: its turn may come this long after the note-on
+    constexpr float kVibHoldMs = 250.0f;       // the vibrato leap test stays on this long after vibrato was last present
+    constexpr float kVibLeapSkipMs = 10.0f;    // a vibrato leap's first frames (the blurred step) do not count
+    constexpr float kModelMarginSemis = 0.2f;  // the phase-model centre must be this far inside a note
+    constexpr float kVibLeapMaxWaitMs = 120.0f; // a vibrato leap's new centre: chosen at the latest this long after the leap test
 }
 
 void NoteTracker::prepare (double sampleRate, int hopSamples) noexcept
 {
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
     hop = std::max (0, hopSamples);
+    vib.prepare (sr);
     updateDerived();
     reset();
 }
@@ -73,6 +87,11 @@ void NoteTracker::updateDerived() noexcept
     lockMaxWaitSamples = lockSettleSamples + msToSamples (kLockMaxExtraMs);
     lockLeapSamples    = msToSamples (std::isfinite (params.lockLeapMs) ? std::clamp (params.lockLeapMs, 0.0f, 1000.0f) : 80.0f);
     lockLeapSemis      = std::isfinite (params.lockLeapSemitones) ? std::clamp (params.lockLeapSemitones, 0.0f, 48.0f) : 0.0f;
+    provisionalSamples = msToSamples (kProvisionalMs);
+    vibLeapMaxWaitSamples = msToSamples (kVibLeapMaxWaitMs);
+    tentativeSamples = msToSamples (kTentativeMs);
+    vibHoldSamples = msToSamples (kVibHoldMs);
+    leapSkipSamples = msToSamples (kVibLeapSkipMs);
 }
 
 void NoteTracker::reset() noexcept
@@ -97,6 +116,55 @@ void NoteTracker::reset() noexcept
     lockSince = 0;
     leapSince = -1;
     leapSide = 0;
+    vib.reset();
+    approachSign = 0;
+    vibratoSeen = false;
+    vibTentative = false;
+    leapVibrato = false;
+    vibValidFrom = 0;
+}
+
+bool NoteTracker::turnedBefore (std::int64_t leapStart, int side) const noexcept
+{
+    // The pitch had already turned at the note's own peak (or trough) before
+    // this swing began: the note was chosen at a turning point. That
+    // extremum lies in the settle window that chose the note (or, for a
+    // note that never settled, up to half a vibrato period after it).
+    if (vib.extremaCount() == 0 || vib.newestConfirmTime() >= leapStart)
+        return false;
+    if (vib.newestType() != -side) // a peak, then a swing down (or the reverse)
+        return false;
+    const std::int64_t e = vib.newestTime();
+    const std::int64_t latest = noteOnTime + (approachSign == 2 ? msToSamples (kTurnLateMs) : static_cast<std::int64_t> (hop));
+    return e >= noteOnTime - lockSettleSamples - hop && e <= latest;
+}
+
+float NoteTracker::leapBand() const noexcept
+{
+    return vibratoSeen ? std::max (lockLeapSemis, vibExtent + kVibLeapMargin) : lockLeapSemis;
+}
+
+int NoteTracker::approachOf (float median, std::int64_t now) const noexcept
+{
+    // The pitch range since Pending began: did the pitch rise or fall into
+    // the settled window? (Any frame counts, the window's own too: a window
+    // centred on a vibrato peak starts on its rising side.)
+    float lo = median, hi = median;
+    for (int i = 0; i < lockCount; ++i)
+    {
+        const auto k = static_cast<std::size_t> (i);
+        if (lockTimes[k] >= lockSince && lockTimes[k] <= now)
+        {
+            lo = std::min (lo, lockPitches[k]);
+            hi = std::max (hi, lockPitches[k]);
+        }
+    }
+    const float rise = median - lo, fall = hi - median;
+    if (std::max (rise, fall) < kApproachSemis)
+        return 0;
+    if (std::min (rise, fall) >= kApproachBothSemis)
+        return 2; // came from both sides: a swing either way may be vibrato
+    return rise >= fall ? 1 : -1;
 }
 
 void NoteTracker::lockPush (std::int64_t t, float pitch) noexcept
@@ -205,6 +273,8 @@ int NoteTracker::flush (std::int64_t time, TrackerEvent* out) noexcept
     latchedOnset = -1;
     lockClear();
     leapSince = -1;
+    leapVibrato = false;
+    vib.reset();
     return count;
 }
 
@@ -415,16 +485,36 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
         if (t - lockSince < lockSettleSamples || t - attackStart < attackSamples)
             return;
         float spread = 0.0f, slope = 0.0f;
-        float median = lockMedian (t - lockSettleSamples, spread, slope);
-        const bool settled = spread * 100.0f <= kLockSpreadCents && std::abs (slope) <= kLockMaxSlope;
-        if (! settled)
+        float median = 0.0f;
+        approachSign = 0;
+        vibratoSeen = false;
+        vibTentative = false;
+        if (vib.present (t))
         {
-            if (t - lockSince < lockMaxWaitSamples)
-                return;
-            // Never settled (wide vibrato, a slow scoop): the median of the
-            // newer half since the onset (past the start of a scoop, still
-            // long enough to average vibrato).
-            median = lockMedian (lockSince + (t - lockSince) / 2, spread, slope);
+            // Vibrato already running (a re-articulation inside it): its centre.
+            median = vib.centre();
+            vibratoSeen = true;
+            vibPresentTime = t;
+            vibExtent = vib.extent();
+        }
+        else
+        {
+            median = lockMedian (t - lockSettleSamples, spread, slope);
+            const bool settled = spread * 100.0f <= kLockSpreadCents && std::abs (slope) <= kLockMaxSlope;
+            if (settled)
+            {
+                approachSign = approachOf (median, t);
+            }
+            else
+            {
+                if (t - lockSince < lockMaxWaitSamples)
+                    return;
+                // Never settled (wide vibrato, a slow scoop): the median of the
+                // newer half since the onset (past the start of a scoop, still
+                // long enough to average vibrato).
+                median = lockMedian (lockSince + (t - lockSince) / 2, spread, slope);
+                approachSign = 2; // the pitch kept moving: a swing either way may be vibrato
+            }
         }
 
         note = snapper.snap (median);
@@ -437,6 +527,7 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
         releaseSince = -1;
         latchedOnset = -1;
         leapSince = -1;
+        leapVibrato = false;
         activeMaxDb = activeDipDb = f.levelDb;
         st = State::Active;
     };
@@ -461,6 +552,8 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
                 startAttack (t);
                 attackPeakDb = f.peakDb;
             }
+            vib.reset();
+            vib.push (t, f.pitch);
             beginPending();
             settle();
             break;
@@ -475,6 +568,7 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
                 break;
             }
             lockPush (t, f.pitch);
+            vib.push (t, f.pitch);
             settle();
             break;
         }
@@ -486,6 +580,7 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
             if (! usable || levelLost)
             {
                 leapSince = -1;
+                leapVibrato = false;
                 if (releaseSince < 0)
                     releaseSince = t;
                 if (t - releaseSince >= releaseSamples && age >= minNoteSamples)
@@ -500,6 +595,7 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
             }
             releaseSince = -1;
             lockPush (t, f.pitch);
+            vib.push (t, f.pitch);
 
             if (latchedOnset >= 0 && t - latchedOnset > onsetLatchSamples)
                 latchedOnset = -1;
@@ -513,6 +609,8 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
                 startAttack (latchedOnset);
                 attackPeakDb = peakSince (latchedOnset);
                 latchedOnset = -1;
+                leapSince = -1;
+                leapVibrato = false;
                 beginPending();
                 settle();
                 break;
@@ -523,21 +621,78 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
             if (lockLeapSemis <= 0.0f || ! levelOn)
             {
                 leapSince = -1;
+                leapVibrato = false;
+                break;
+            }
+
+            // Vibrato: the leap reference is its centre.
+            // (Extrema from before a leap belong to the old note.)
+            const bool vibNow = vib.present (t) && vib.oldestTime() >= vibValidFrom;
+            if (vibNow)
+            {
+                vibratoSeen = true;
+                vibTentative = false;
+                vibPresentTime = t;
+                // Phase model for a leap: anchored at the middle extremum
+                // (the newest may have been confirmed by a step).
+                anchorTime = vib.middleTime();
+                anchorType = vib.middleType();
+                anchorHalfPeriod = vib.meanGap();
+                anchorExtent = vib.extent();
+                vibExtent = vib.extent();
+                lockCentre = vib.centre();
+                lockCentreTime = t;
+                centrePausedSince = -1;
+            }
+            else if (approachSign != 0 && ! vibratoSeen && t - noteOnTime <= provisionalSamples
+                     && vib.halfCycle (t) && vib.newestTime() > noteOnTime)
+            {
+                // The note was chosen at the end of a fast approach and the
+                // pitch has turned back like vibrato: it was chosen at a
+                // vibrato peak (or trough). Hold it; the leap reference is
+                // the midpoint of the swing.
+                vibratoSeen = true;
+                vibTentative = true;
+                tentativeSince = t;
+                tentativeOldCentre = lockCentre;
+                vibExtent = vib.halfCycleExtent();
+                lockCentre = vib.halfCycleCentre();
+                lockCentreTime = t;
+                centrePausedSince = -1;
+                leapSince = -1;
+            }
+            else if (vibTentative && t - tentativeSince > tentativeSamples)
+            {
+                // That swing was not followed by another: it was a step, not
+                // vibrato. Back to the old reference (the leap test resumes).
+                vibTentative = false;
+                vibratoSeen = false;
+                lockCentre = tentativeOldCentre;
+                lockCentreTime = t;
+                centrePausedSince = -1;
+            }
+
+            // (Also just after it stopped being "present": a step inside the
+            // vibrato breaks the run of valid extrema at once.)
+            if (vibNow || leapVibrato || (vibratoSeen && ! vibTentative && t - vibPresentTime <= vibHoldSamples))
+            {
+                count += vibratoLeap (f, age, out + count);
                 break;
             }
 
             // Distance from where the note is actually sung (a slow average
             // of its pitch), not from the note number: vibrato or wander
             // around a note chosen near its edge must not look like a leap.
+            const float band = leapBand();
             const float d = f.pitch - lockCentre;
-            const int side = d > lockLeapSemis ? 1 : (d < -lockLeapSemis ? -1 : 0);
+            const int side = d > band ? 1 : (d < -band ? -1 : 0);
             if (side == 0)
             {
                 leapSince = -1;
                 // The average follows wander and vibrato, but pauses (up to
                 // 100 ms) while the pitch is on its way out: a portamento
                 // into a leap must not drag the reference along.
-                if (std::abs (d) > 0.5f * lockLeapSemis)
+                if (std::abs (d) > 0.5f * band)
                 {
                     if (centrePausedSince < 0)
                         centrePausedSince = t;
@@ -559,6 +714,11 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
                 leapSince = t;
                 leapSide = side;
             }
+            // A note reached by a fast approach: a swing back may be the turn
+            // of a vibrato, so wait (up to kProvisionalMs) for the turn.
+            if (approachSign != 0 && ! vibratoSeen && t - noteOnTime <= provisionalSamples
+                && turnedBefore (leapSince, side))
+                break;
             if (t - leapSince >= lockLeapSamples && age >= minNoteSamples)
             {
                 // Choose the new note like a fresh one: from the settled
@@ -584,7 +744,11 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
                     out[count++] = { false, note, kSilentDb, t };
                     out[count++] = { true, c, recentPeakDb (t), t };
                     note = c;
+                    vibValidFrom = t;
                     noteOnTime = t;
+                    approachSign = 0;
+                    vibratoSeen = false;
+                    vibTentative = false;
                     activeMaxDb = activeDipDb = f.levelDb;
                 }
             }
@@ -592,6 +756,117 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
         }
     }
 
+    return count;
+}
+
+bool NoteTracker::vibratoModelCentre (std::int64_t t, float& centre) noexcept
+{
+    // The vibrato as last seen (extent, half period, the time of a peak or
+    // trough), carried on through the leap: pitch - vibrato = the new centre.
+    // Used only when the extrapolation is short and the result is clearly
+    // inside one note.
+    if (anchorHalfPeriod <= 0 || t - anchorTime > 3 * anchorHalfPeriod)
+        return false;
+    int n = 0;
+    for (int i = 0; i < lockCount; ++i)
+    {
+        const auto k = static_cast<std::size_t> (i);
+        if (lockTimes[k] >= leapSince + leapSkipSamples && lockTimes[k] <= t)
+        {
+            const double ph = std::numbers::pi * static_cast<double> (lockTimes[k] - anchorTime)
+                            / static_cast<double> (anchorHalfPeriod);
+            const auto v = static_cast<float> (anchorType * static_cast<double> (anchorExtent) * std::cos (ph));
+            lockSorted[static_cast<std::size_t> (n++)] = lockPitches[k] - v;
+        }
+    }
+    if (n < 3)
+        return false;
+    std::sort (lockSorted.begin(), lockSorted.begin() + n);
+    centre = lockSorted[static_cast<std::size_t> (n / 2)];
+    return snapper.snap (centre - kModelMarginSemis) == snapper.snap (centre + kModelMarginSemis);
+}
+
+int NoteTracker::vibratoLeap (const TrackerFrame& f, std::int64_t age, TrackerEvent* out) noexcept
+{
+    const std::int64_t t = f.time;
+    if (! leapVibrato || leapSince < 0)
+    {
+        const float band = leapBand();
+        const float d = f.pitch - lockCentre;
+        const int side = d > band ? 1 : (d < -band ? -1 : 0);
+        if (side == 0)
+        {
+            leapSince = -1;
+            leapVibrato = false;
+            return 0;
+        }
+        leapSince = t;
+        leapSide = side;
+        leapVibrato = true;
+        leapRangeStarted = false;
+        leapExtent = vibExtent;
+        leapHi = leapLo = f.pitch;
+        return 0;
+    }
+
+    // The range of the pitch since the leap began, past the first few frames
+    // (the detector and smoother still blur the step there).
+    if (t - leapSince >= leapSkipSamples)
+    {
+        if (! leapRangeStarted)
+        {
+            leapHi = leapLo = f.pitch;
+            leapRangeStarted = true;
+        }
+        leapHi = std::max (leapHi, f.pitch);
+        leapLo = std::min (leapLo, f.pitch);
+    }
+
+    // Back across the old centre: it was a (misjudged) vibrato swing.
+    if ((f.pitch - lockCentre) * static_cast<float> (leapSide) < 0.0f)
+    {
+        leapSince = -1;
+        leapVibrato = false;
+        return 0;
+    }
+    if (t - leapSince < lockLeapSamples || age < minNoteSamples || ! leapRangeStarted)
+        return 0;
+
+    // The new centre is within one extent of every pitch since the leap
+    // began. Choose its note once that whole interval snaps to one note
+    // (or the pitch range is wider than the vibrato, or after a wait).
+    const float lo = leapHi - leapExtent, hi = leapLo + leapExtent;
+    float c = 0.0f;
+    float model = 0.0f;
+    if (lo >= hi)
+        c = 0.5f * (leapHi + leapLo);
+    else if (snapper.snap (lo) == snapper.snap (hi) || t - leapSince >= lockLeapSamples + vibLeapMaxWaitSamples)
+        c = 0.5f * (lo + hi);
+    else if (vibratoModelCentre (t, model))
+        c = std::clamp (model, lo, hi);
+    else
+        return 0;
+
+    leapSince = -1;
+    leapVibrato = false;
+    if (std::abs (c - lockCentre) <= lockLeapSemis)
+        return 0;
+
+    int count = 0;
+    const int n = snapper.snap (c);
+    lockCentre = c;
+    lockCentreTime = t;
+    centrePausedSince = -1;
+    if (n != note)
+    {
+        out[count++] = { false, note, kSilentDb, t };
+        out[count++] = { true, n, recentPeakDb (t), t };
+        note = n;
+        vibValidFrom = t;
+        noteOnTime = t;
+        approachSign = 0;
+        activeMaxDb = activeDipDb = f.levelDb;
+    }
     return count;
 }
 

@@ -115,6 +115,15 @@ Vibrato tolerance comes from measuring pitch in cents and using a hysteresis ban
 (default ±50–70 cents) plus the stability timer. The goal is stable musical notes,
 not exact pitch.
 
+Note lock (one note per syllable) also tracks vibrato explicitly
+(`VibratoTracker`: peaks and troughs 40–125 ms apart, 60–250 cent swing):
+while vibrato is present, legato leaps are tested against its centre, so a
+±70–100 cent vibrato at 5.5–8 Hz stays one note. Known limitation: vibrato at
+full depth from the very first frame makes the note be chosen at its first
+peak or trough (it looks like the end of a scoop until the pitch turns), so
+it can be the neighbouring note; telling them apart would delay every
+scooped note. Free mode follows wide vibrato into the neighbours by design.
+
 ### Parameters
 Min/Max frequency · Confidence threshold · Pitch smoothing · On/Off threshold ·
 Min note duration · Change hysteresis (cents) · Retrigger sensitivity ·

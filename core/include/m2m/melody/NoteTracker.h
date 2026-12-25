@@ -1,5 +1,6 @@
 #pragma once
 
+#include "m2m/melody/VibratoTracker.h"
 #include "m2m/pitch/ScaleSnap.h"
 
 #include <array>
@@ -87,6 +88,20 @@ struct NoteTrackerParams
       Note Off(old) + Note On(new) at the same time, so wider legato
       intervals still come through without a re-articulation. Smaller pitch
       movement (wander, vibrato, semitone steps) never changes the note.
+    - Vibrato (VibratoTracker: peaks and troughs 40-125 ms apart, swing
+      60-250 cents): while it is present, the leap reference is the
+      vibrato's centre, the leap band is at least its extent + 20 cents, and
+      a leap's new note is chosen from where the new centre must be (within
+      one extent of every pitch since the leap began), not from a "settled"
+      window, which on vibrato is a peak or trough. A note chosen while
+      vibrato is present (after a re-articulation) is its centre's note.
+      Vibrato at full depth from the very first frame: the first settled
+      window is the first peak or trough (it cannot be told from the end of
+      a scoop without waiting), so the note may be the one next to the
+      centre; it is still held as one note: when the note was reached by a
+      fast approach, a swing back past the leap band in its first 160 ms
+      waits for the turn, and a turn that makes a vibrato half-cycle moves
+      the leap reference to its midpoint instead of changing the note.
 
     Invariants: at most one note sounding; every On is followed by an Off
     (flush() ends a held note); event times never decrease. Real-time safe. */
@@ -178,6 +193,30 @@ private:
     int leapSide = 0;                 // +1 above, -1 below
     std::int64_t lockSettleSamples = 0, lockMaxWaitSamples = 0, lockLeapSamples = 0;
     float lockLeapSemis = 0.0f;
+
+    // Note lock and vibrato (see the class comment).
+    VibratoTracker vib;
+    int approachSign = 0;             // the note was reached by a rise (+1) or fall (-1), or never settled (2)
+    bool vibratoSeen = false;         // the held note has vibrato (leap reference = its centre)
+    float vibExtent = 0.0f;           // its extent (semitones)
+    bool vibTentative = false;        // vibratoSeen from one swing only (undone if no second swing follows)
+    std::int64_t tentativeSince = 0, tentativeSamples = 0;
+    float tentativeOldCentre = 0.0f;
+    std::int64_t vibPresentTime = 0, vibHoldSamples = 0;
+    std::int64_t vibValidFrom = 0;    // vibrato counts only from extrema after this (the last leap)
+    std::int64_t leapSkipSamples = 0;
+    bool leapRangeStarted = false;
+    std::int64_t anchorTime = 0, anchorHalfPeriod = 0; // phase model of the last present vibrato
+    int anchorType = 0;
+    float anchorExtent = 0.0f;
+    bool vibratoModelCentre (std::int64_t t, float& centre) noexcept;
+    bool leapVibrato = false;         // the running leap test is the vibrato one
+    float leapExtent = 0.0f, leapHi = 0.0f, leapLo = 0.0f;
+    std::int64_t provisionalSamples = 0, vibLeapMaxWaitSamples = 0;
+    float leapBand() const noexcept;
+    bool turnedBefore (std::int64_t leapStart, int side) const noexcept;
+    int approachOf (float median, std::int64_t now) const noexcept;
+    int vibratoLeap (const TrackerFrame& f, std::int64_t age, TrackerEvent* out) noexcept;
 
     // Raw pitches of the current run of usable frames (Free mode stability).
     static constexpr int rawHistory = 16;
