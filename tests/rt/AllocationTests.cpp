@@ -162,6 +162,28 @@ namespace
             buf.clear();
             e.flush (buf, 0);
         });
+        MelodyParams bendFree = mpm;
+        bendFree.pitchBendEnabled = true;
+        MelodyParams bendLock = lock;
+        bendLock.pitchBendEnabled = true;
+        bendLock.pitchBendRange = 12;
+        bendLock.channel = 4;
+        expectNoAllocation (("melody: pitch bend (Free, Lock, range/channel change, off mid-note, reset) + flush" + sfx).c_str(), [&]
+        {
+            e.setParams (bendFree);
+            feed (e, b, 256, buf);
+            e.setParams (bendLock);
+            feed (e, u, 37, buf);
+            feed (e, bHalf, 4096, buf);
+            e.setParams (lock); // bend off while bent: recentre
+            feed (e, c, 128, buf);
+            e.setParams (bendLock);
+            feed (e, bHalf, 64, buf);
+            e.reset();
+            feed (e, l, 512, buf);
+            buf.clear();
+            e.flush (buf, 0);
+        });
         expectNoAllocation (("melody: reset + process (block 4096)" + sfx).c_str(), [&]
         {
             e.reset();

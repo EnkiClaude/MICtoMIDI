@@ -67,6 +67,14 @@ struct MelodyParams
     float lockLeapSemitones     = 1.2f;    // Lock: a jump beyond this (0 = never) ...
     float lockLeapMs            = 20.0f;   // ... held this long (then settled) still changes the note
     float lockRetriggerBoost    = 0.4f;    // Lock: added to retriggerSensitivity (soft re-articulations count)
+
+    // Pitch-bend output (appended; off = no bend messages at all, the
+    // behaviour before pitch bend existed). See MelodyEngine, "Pitch bend".
+    bool  pitchBendEnabled      = false;
+    int   pitchBendRange        = 2;       // semitones; must match the receiving synth (1..24)
+    float pitchBendDeadZoneCents = 15.0f;  // |sung - note| below this stays centred (0..100)
+    float pitchBendSmoothingMs  = 10.0f;   // one-pole on the deviation (0..200, 0 = off)
+    float pitchBendAmount       = 1.0f;    // 0..1, scales the bend (1 = follow the voice exactly)
 };
 
 /** Melody Mode: monophonic voice -> MIDI notes. Deterministic DSP only.
@@ -88,7 +96,25 @@ struct MelodyParams
     that does not fit is retried at the start of the next process() or
     flush() (no new note starts before it is out). reset() and prepare()
     do not emit, but a note sounding at that moment is released at the start
-    of the next process()/flush(). So every delivered NoteOn gets a NoteOff. */
+    of the next process()/flush(). So every delivered NoteOn gets a NoteOff.
+
+    Pitch bend (params.pitchBendEnabled): while a note sounds, every analysis
+    hop compares the smoothed sung pitch with the tracker's note (after scale
+    snap, before transpose): deviation d in semitones -> one-pole smoothing
+    (pitchBendSmoothingMs) -> dead zone -> * amount -> clamp to +/- range ->
+    14-bit value (8192 + d / range * 8192). The dead zone is soft: |d| below
+    dz gives 0, dz..2dz ramps from 0 to 2dz, beyond 2dz the bend is exact
+    (continuous, and a slide of a semitone still lands in tune).
+    Thinning: at most one bend per 4 ms (2 hops), and only if the value moved
+    by >= ~1 cent (or returned exactly to centre / hit a limit): a 6 Hz
+    +/-50 ct vibrato gives ~250 messages/s, a steady note almost none. Unvoiced frames hold the
+    last bend. A centre bend is sent right before a NoteOn (same offset)
+    whenever the last bend sent was not centre or the receiver's state is
+    unknown (first note after reset/prepare). A NoteOff keeps the bend (the
+    synth's release tail keeps its pitch); the next NoteOn recentres first.
+    flush() recentres after its NoteOff; reset()/prepare() recentre at the
+    start of the next process()/flush(); disabling bend while bent sends a
+    centre at the next hop. Nothing is ever sent while bend is disabled. */
 class MelodyEngine final : public IEngine
 {
 public:
@@ -126,6 +152,11 @@ public:
     float inputLevelDb() const noexcept       { return telemetryLevelDb; }
     int   activeNote() const noexcept         { return sentNote; }         // output note, -1 if none
     int   lastVelocity() const noexcept       { return lastVel; }
+    int   lastPitchBend() const noexcept      { return lastBend; }         // 14-bit, 8192 = centre
+
+    /** The bend value for a deviation of `semitones` from the note with the
+        current params (dead zone, amount, range; no smoothing). Exposed for tests. */
+    int pitchBendValueFor (float semitones) const noexcept;
 
 private:
     void applyParams() noexcept;
@@ -133,6 +164,8 @@ private:
     void emit (const TrackerEvent& e, int offset, MidiEventBuffer& out) noexcept;
     void sendNoteOff (int offset, MidiEventBuffer& out) noexcept;
     bool retryPendingOff (int offset, MidiEventBuffer& out) noexcept;
+    bool sendBendCentre (int offset, MidiEventBuffer& out) noexcept;
+    void updatePitchBend (bool usable, float pitch, int offset, MidiEventBuffer& out) noexcept;
     IPitchDetector& detector() noexcept;
 
     MelodyParams params;
@@ -166,6 +199,18 @@ private:
     int pendingOffNote = -1;
     int pendingOffChannel = 1;
     int lastVel = 0;
+
+    // Pitch bend state.
+    int sentBaseNote = -1;        // tracker note (untransposed) of the sounding note
+    int lastBend = MidiEvent::bendCentre;
+    int bendChannel = 1;          // channel the last bend went to
+    bool bendKnown = false;       // receiver's bend is known to equal lastBend
+    bool bendCentrePending = false; // reset(): recentre at the next process()/flush()
+    bool bendSmoothInit = false;
+    float bendSmoothed = 0.0f;    // smoothed deviation (semitones)
+    float bendCoeff = 0.0f;       // one-pole coefficient per hop
+    int bendIntervalHops = 2;     // minimum hops between two bends
+    int bendHopsSinceSend = 0;    // hops since the last bend (saturates at bendIntervalHops)
 
     float telemetryHz = 0.0f, telemetryMidi = 0.0f, telemetryConfidence = 0.0f;
     float telemetryLevelDb = -120.0f;

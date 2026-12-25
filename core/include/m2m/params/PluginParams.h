@@ -51,6 +51,11 @@ namespace m2m::params
         inline constexpr const char* melFollow      = "mel_follow";     // Follow pitch / Note lock
         inline constexpr const char* melStability   = "mel_stability";  // 0..1, Loose .. Tight
         inline constexpr const char* melManual      = "mel_manual";     // Advanced sliders instead of the macro
+        // Pitch-bend output (added after state version 3; no migration needed:
+        // a missing value loads as its default, bend off).
+        inline constexpr const char* melBendOn       = "mel_bend_on";
+        inline constexpr const char* melBendRange    = "mel_bend_range";     // semitones, 1..24
+        inline constexpr const char* melBendDeadZone = "mel_bend_deadzone";  // cents, 0..100
 
         // Beatbox (per-class IDs: see drumParamId())
         inline constexpr const char* bbSensitivity  = "bb_sensitivity";
@@ -108,7 +113,8 @@ namespace m2m::params
         // Melody
         float melDetector, melMinHz, melMaxHz, melConfidence, melOnDb, melOffDb, melMinNoteMs,
               melHysteresis, melMinStableMs, melReleaseMs, melRetrigger, melRetrigSens, melScale,
-              melRoot, melTranspose, melChannel, melFollow, melStability, melManual;
+              melRoot, melTranspose, melChannel, melFollow, melStability, melManual,
+              melBendOn, melBendRange, melBendDeadZone;
 
         // Beatbox
         float bbSensitivity, bbMinLevelDb, bbRefractoryMs, bbWindowMs, bbClassifier, bbGateMs, bbChannel;

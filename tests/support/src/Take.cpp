@@ -27,6 +27,14 @@ namespace
     std::string describe (const TimedEvent& e, double sr)
     {
         char buf[96];
+        if (e.event.type == MidiEvent::Type::PitchBend)
+        {
+            std::snprintf (buf, sizeof (buf), "%9.4f s (sample %lld) bend %5d (%+5d) ch %d",
+                           sr > 0.0 ? static_cast<double> (e.samplePos) / sr : 0.0,
+                           static_cast<long long> (e.samplePos), e.event.bend,
+                           e.event.bend - MidiEvent::bendCentre, e.event.channel);
+            return buf;
+        }
         std::snprintf (buf, sizeof (buf), "%9.4f s (sample %lld) %-3s %-4s (%3d) vel %3d ch %d",
                        sr > 0.0 ? static_cast<double> (e.samplePos) / sr : 0.0,
                        static_cast<long long> (e.samplePos),
@@ -38,7 +46,7 @@ namespace
     auto sortKey (const TimedEvent& e)
     {
         return std::make_tuple (e.samplePos, static_cast<int> (e.event.type), e.event.channel, e.event.note,
-                                e.event.velocity);
+                                e.event.velocity, e.event.bend);
     }
 }
 
@@ -136,10 +144,24 @@ bool readTakeEventsCsv (const std::string& path, std::vector<TimedEvent>& out, s
         }
         TimedEvent e;
         e.samplePos = pos;
-        e.event.type = std::string (type) == "on" ? MidiEvent::Type::NoteOn : MidiEvent::Type::NoteOff;
-        e.event.channel = static_cast<std::uint8_t> (ch);
-        e.event.note = static_cast<std::uint8_t> (note);
-        e.event.velocity = static_cast<std::uint8_t> (vel);
+        const std::string t (type);
+        if (t == "bend")
+        {
+            // Pitch bend rows: note 0, the 14-bit value in the last column.
+            e.event = MidiEvent::pitchBend (ch, vel, 0);
+        }
+        else if (t == "on" || t == "off")
+        {
+            e.event.type = t == "on" ? MidiEvent::Type::NoteOn : MidiEvent::Type::NoteOff;
+            e.event.channel = static_cast<std::uint8_t> (ch);
+            e.event.note = static_cast<std::uint8_t> (note);
+            e.event.velocity = static_cast<std::uint8_t> (vel);
+        }
+        else
+        {
+            error = path + ":" + std::to_string (lineNo) + ": unknown event type '" + t + "'";
+            return false;
+        }
         out.push_back (e);
     }
     return true;
@@ -281,7 +303,8 @@ std::vector<std::string> diffEvents (const std::vector<TimedEvent>& expected, co
             if (usedB[k] || b[k].samplePos < e.samplePos - toleranceSamples)
                 continue;
             if (b[k].event.type == e.event.type && b[k].event.channel == e.event.channel
-                && b[k].event.note == e.event.note && b[k].event.velocity == e.event.velocity)
+                && b[k].event.note == e.event.note && b[k].event.velocity == e.event.velocity
+                && (e.event.type != MidiEvent::Type::PitchBend || b[k].event.bend == e.event.bend))
             {
                 usedB[k] = true;
                 found = true;

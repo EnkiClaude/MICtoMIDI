@@ -336,9 +336,13 @@ void MicToMidiProcessor::emit (const m2m::MidiEventBuffer& evs, juce::MidiBuffer
             notesSent.fetch_add (1, std::memory_order_relaxed);
             lastVelocity.store (e.velocity, std::memory_order_relaxed);
         }
-        else
+        else if (e.type == m2m::MidiEvent::Type::NoteOff)
         {
             midi.addEvent (juce::MidiMessage::noteOff (e.channel, e.note), offset);
+        }
+        else
+        {
+            midi.addEvent (juce::MidiMessage::pitchWheel (e.channel, e.bend), offset);
         }
         virtualOut.push (e);
         recorder.pushMidi (e, offset);

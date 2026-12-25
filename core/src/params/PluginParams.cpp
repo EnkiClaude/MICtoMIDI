@@ -16,7 +16,7 @@ namespace
 
     // Number of scalar fields before the per-drum arrays (the order of the
     // table in pluginParamIds() / fieldAt()).
-    constexpr int numScalar = 6 + 19 + 7;
+    constexpr int numScalar = 6 + 22 + 7;
     constexpr int numParams = numScalar + 3 * numDrumSlots;
 
     template <typename V, typename F>
@@ -27,6 +27,7 @@ namespace
             &v.melDetector, &v.melMinHz, &v.melMaxHz, &v.melConfidence, &v.melOnDb, &v.melOffDb, &v.melMinNoteMs,
             &v.melHysteresis, &v.melMinStableMs, &v.melReleaseMs, &v.melRetrigger, &v.melRetrigSens, &v.melScale,
             &v.melRoot, &v.melTranspose, &v.melChannel, &v.melFollow, &v.melStability, &v.melManual,
+            &v.melBendOn, &v.melBendRange, &v.melBendDeadZone,
             &v.bbSensitivity, &v.bbMinLevelDb, &v.bbRefractoryMs, &v.bbWindowMs, &v.bbClassifier, &v.bbGateMs,
             &v.bbChannel,
         };
@@ -86,6 +87,9 @@ PluginParamValues::PluginParamValues() noexcept
     melFollow      = mp.pitchFollow == PitchFollow::Lock ? 1.0f : 0.0f;
     melStability   = kStabilityDefault;
     melManual      = 0.0f;
+    melBendOn      = fromBool (mp.pitchBendEnabled);
+    melBendRange   = static_cast<float> (mp.pitchBendRange);
+    melBendDeadZone = mp.pitchBendDeadZoneCents;
 
     bbSensitivity  = bp.onset.sensitivity;
     bbMinLevelDb   = bp.onset.minLevelDb;
@@ -113,6 +117,7 @@ const std::vector<std::string>& pluginParamIds()
             id::melDetector, id::melMinHz, id::melMaxHz, id::melConfidence, id::melOnDb, id::melOffDb, id::melMinNoteMs,
             id::melHysteresis, id::melMinStableMs, id::melReleaseMs, id::melRetrigger, id::melRetrigSens, id::melScale,
             id::melRoot, id::melTranspose, id::melChannel, id::melFollow, id::melStability, id::melManual,
+            id::melBendOn, id::melBendRange, id::melBendDeadZone,
             id::bbSensitivity, id::bbMinLevelDb, id::bbRefractoryMs, id::bbWindowMs, id::bbClassifier, id::bbGateMs,
             id::bbChannel,
         };
@@ -188,6 +193,9 @@ MelodyParams toMelodyParams (const PluginParamValues& v) noexcept
     m.useFixedVelocity       = toBool (v.velFixed);
 
     m.pitchFollow = toInt (v.melFollow) == 1 ? PitchFollow::Lock : PitchFollow::Free;
+    m.pitchBendEnabled       = toBool (v.melBendOn);
+    m.pitchBendRange         = std::clamp (toInt (v.melBendRange), 1, 24);
+    m.pitchBendDeadZoneCents = std::isfinite (v.melBendDeadZone) ? std::clamp (v.melBendDeadZone, 0.0f, 100.0f) : 15.0f;
     if (! toBool (v.melManual))
         m = applyStability (m, v.melStability); // the macro drives hysteresis, min stable, min note, ...
     return m;

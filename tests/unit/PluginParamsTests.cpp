@@ -15,7 +15,7 @@ using namespace m2m::params;
 TEST_CASE ("PluginParams: IDs are unique and every one has a field", "[params]")
 {
     const auto& ids = pluginParamIds();
-    REQUIRE (ids.size() == 32 + 3 * drumSlots.size());
+    REQUIRE (ids.size() == 35 + 3 * drumSlots.size());
     REQUIRE (std::set<std::string> (ids.begin(), ids.end()).size() == ids.size());
 
     PluginParamValues v;
@@ -48,6 +48,10 @@ TEST_CASE ("PluginParams: defaults map to the engine defaults", "[params]")
     REQUIRE (m.medianFrames == md.medianFrames);
     REQUIRE (m.channel == md.channel);
     REQUIRE (m.pitchFollow == md.pitchFollow);
+    REQUIRE (m.pitchBendEnabled == md.pitchBendEnabled);
+    REQUIRE (! m.pitchBendEnabled);
+    REQUIRE (m.pitchBendRange == md.pitchBendRange);
+    REQUIRE (m.pitchBendDeadZoneCents == md.pitchBendDeadZoneCents);
 
     const auto b = toBeatboxParams (v);
     const BeatboxParams bd;
@@ -94,4 +98,24 @@ TEST_CASE ("PluginParams: setParam by ID drives the mapping", "[params]")
     REQUIRE (setParam (v, id::melMinHz, 80.0f));
     REQUIRE (toMelodyParams (v).channel == 16);
     REQUIRE (toMelodyParams (v).maxHz == 160.0f);
+}
+
+TEST_CASE ("PluginParams: pitch-bend parameters map and clamp", "[params][bend]")
+{
+    PluginParamValues v;
+    REQUIRE (setParam (v, id::melBendOn, 1.0f));
+    REQUIRE (setParam (v, id::melBendRange, 12.0f));
+    REQUIRE (setParam (v, id::melBendDeadZone, 25.0f));
+    auto m = toMelodyParams (v);
+    CHECK (m.pitchBendEnabled);
+    CHECK (m.pitchBendRange == 12);
+    CHECK (m.pitchBendDeadZoneCents == 25.0f);
+
+    setParam (v, id::melBendRange, 99.0f);
+    setParam (v, id::melBendDeadZone, -5.0f);
+    m = toMelodyParams (v);
+    CHECK (m.pitchBendRange == 24);
+    CHECK (m.pitchBendDeadZoneCents == 0.0f);
+    setParam (v, id::melBendRange, 0.0f);
+    CHECK (toMelodyParams (v).pitchBendRange == 1);
 }

@@ -20,6 +20,13 @@ namespace
     // stability and attack waits land on whole frames and a note-on is
     // quantised to 2 ms (128 = 2.67 ms cost ~1 ms of note-on latency).
     constexpr double kHopAt48k = 96.0;
+    // Pitch bend: a new value is sent only if it moved by at least this many
+    // cents (thins the stream; 1 cent is below what anyone hears).
+    constexpr float kBendStepCents = 1.0f;
+    // ... and at most once per this interval (rounded to whole hops: 2 hops
+    // at the 2 ms hop). Without it a 6 Hz +/-50 ct vibrato sends ~335 bends/s
+    // (nearly every hop); with it <= 250/s, still ~40 updates per cycle.
+    constexpr double kBendMinIntervalMs = 4.0;
 
     std::size_t idx (int i) noexcept { return static_cast<std::size_t> (i); }
 }
@@ -73,7 +80,13 @@ void MelodyEngine::reset() noexcept
         pendingOffChannel = sentChannel;
     }
     sentNote = -1;
+    sentBaseNote = -1;
     lastVel = 0;
+    // A bent receiver is recentred by the next process()/flush().
+    if (bendKnown && lastBend != MidiEvent::bendCentre)
+        bendCentrePending = true;
+    bendSmoothInit = false;
+    bendHopsSinceSend = bendIntervalHops;
     telemetryHz = telemetryMidi = telemetryConfidence = 0.0f;
     telemetryLevelDb = kSilentDb;
 }
@@ -98,6 +111,8 @@ void MelodyEngine::applyParams() noexcept
     if (oldMedian != smoother.getMedianLength())
         smoother.reset();
     smoother.setOnePoleCoefficient (PitchSmoother::coefficientFor (params.smoothingMs, sr / hop));
+    bendIntervalHops = std::max (1, static_cast<int> (std::lround (kBendMinIntervalMs * 0.001 * sr / hop)));
+    bendCoeff = PitchSmoother::coefficientFor (std::clamp (params.pitchBendSmoothingMs, 0.0f, 200.0f), sr / hop);
 
     NoteTrackerParams tp;
     tp.confidenceThreshold   = params.confidenceThreshold;
@@ -153,6 +168,82 @@ int MelodyEngine::latencySamples() const noexcept
     return static_cast<int> (std::lround (detection + wait + hop));
 }
 
+int MelodyEngine::pitchBendValueFor (float semitones) const noexcept
+{
+    if (! std::isfinite (semitones))
+        return MidiEvent::bendCentre;
+    const float range = static_cast<float> (std::clamp (params.pitchBendRange, 1, 24));
+    const float dz = std::clamp (params.pitchBendDeadZoneCents, 0.0f, 100.0f) * 0.01f;
+    const float amount = std::isfinite (params.pitchBendAmount) ? std::clamp (params.pitchBendAmount, 0.0f, 1.0f) : 1.0f;
+
+    // Soft dead zone: 0 below dz, a ramp from 0 to 2dz over dz..2dz, exact beyond.
+    const float a = std::abs (semitones);
+    float b = a;
+    if (a < dz)
+        b = 0.0f;
+    else if (a < 2.0f * dz)
+        b = 2.0f * (a - dz);
+    b = std::min (b * amount, range);
+
+    const float v = std::copysign (b, semitones) / range * 8192.0f;
+    return std::clamp (static_cast<int> (std::lround (v)) + static_cast<int> (MidiEvent::bendCentre),
+                       0, static_cast<int> (MidiEvent::bendMax));
+}
+
+bool MelodyEngine::sendBendCentre (int offset, MidiEventBuffer& out) noexcept
+{
+    if (! out.push (MidiEvent::pitchBend (bendChannel, MidiEvent::bendCentre, offset)))
+        return false;
+    lastBend = MidiEvent::bendCentre;
+    bendKnown = true;
+    bendCentrePending = false;
+    bendHopsSinceSend = 0;
+    return true;
+}
+
+void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEventBuffer& out) noexcept
+{
+    if (! params.pitchBendEnabled)
+    {
+        // Turned off while bent: leave the receiver in tune.
+        if (bendKnown && lastBend != MidiEvent::bendCentre)
+            sendBendCentre (offset, out);
+        return;
+    }
+    if (bendHopsSinceSend < bendIntervalHops)
+        ++bendHopsSinceSend;
+    if (sentNote < 0 || sentBaseNote < 0 || ! usable)
+        return; // no note, or unvoiced: hold the last bend
+
+    const float dev = pitch - static_cast<float> (sentBaseNote);
+    if (! bendSmoothInit)
+    {
+        bendSmoothed = dev;
+        bendSmoothInit = true;
+    }
+    else
+    {
+        bendSmoothed = dev + bendCoeff * (bendSmoothed - dev);
+    }
+
+    const int value = pitchBendValueFor (bendSmoothed);
+    const float range = static_cast<float> (std::clamp (params.pitchBendRange, 1, 24));
+    const int step = std::max (1, static_cast<int> (std::lround (kBendStepCents * 0.01f / range * 8192.0f)));
+    const bool changed = ! bendKnown || bendChannel != sentChannel
+                      || std::abs (value - lastBend) >= step
+                      || (value != lastBend && (value == MidiEvent::bendCentre
+                                                || value == 0 || value == MidiEvent::bendMax));
+    if (! changed || bendHopsSinceSend < bendIntervalHops)
+        return;
+    if (out.push (MidiEvent::pitchBend (sentChannel, value, offset)))
+    {
+        bendHopsSinceSend = 0;
+        lastBend = value;
+        bendChannel = sentChannel;
+        bendKnown = true;
+    }
+}
+
 bool MelodyEngine::retryPendingOff (int offset, MidiEventBuffer& out) noexcept
 {
     if (pendingOffNote < 0)
@@ -175,11 +266,14 @@ void MelodyEngine::sendNoteOff (int offset, MidiEventBuffer& out) noexcept
         pendingOffChannel = sentChannel;
     }
     sentNote = -1;
+    sentBaseNote = -1;
 }
 
 void MelodyEngine::process (const float* mono, int numSamples, MidiEventBuffer& out) noexcept
 {
     retryPendingOff (0, out);
+    if (bendCentrePending && pendingOffNote < 0)
+        sendBendCentre (0, out);
     if (mono == nullptr || numSamples <= 0)
         return;
 
@@ -253,6 +347,8 @@ void MelodyEngine::analyseFrame (int offsetInBlock, MidiEventBuffer& out) noexce
     const int count = tracker.process (f, events);
     for (int i = 0; i < count; ++i)
         emit (events[i], offsetInBlock, out);
+
+    updatePitchBend (usable, f.pitch, offsetInBlock, out);
 }
 
 void MelodyEngine::emit (const TrackerEvent& e, int offset, MidiEventBuffer& out) noexcept
@@ -268,12 +364,27 @@ void MelodyEngine::emit (const TrackerEvent& e, int offset, MidiEventBuffer& out
 
         const int note = std::clamp (e.note + params.transpose, 0, 127);
         const int channel = std::clamp (params.channel, 1, 16);
+
+        // Pitch bend: the note starts in tune (centre right before it, same
+        // offset). If that does not fit, the note is dropped too.
+        if (bendCentrePending || (bendKnown && lastBend != MidiEvent::bendCentre))
+            if (! sendBendCentre (offset, out)) // (on the channel that was bent)
+                return;
+        if (params.pitchBendEnabled && (! bendKnown || bendChannel != channel))
+        {
+            bendChannel = channel; // receiver state on this channel unknown
+            if (! sendBendCentre (offset, out))
+                return;
+        }
+
         lastVel = velocityMapper.map (e.peakDb);
         if (out.push ({ MidiEvent::Type::NoteOn, static_cast<std::uint8_t> (channel),
                         static_cast<std::uint8_t> (note), static_cast<std::uint8_t> (lastVel), offset }))
         {
             sentNote = note;
+            sentBaseNote = e.note;
             sentChannel = channel;
+            bendSmoothInit = false;
         }
     }
     else
@@ -296,6 +407,10 @@ void MelodyEngine::flush (MidiEventBuffer& out, int sampleOffset) noexcept
         TrackerEvent off;
         emit (off, sampleOffset, out);
     }
+    // Leave the receiver in tune (stop, bypass, mode switch).
+    if (pendingOffNote < 0 && (bendCentrePending || (bendKnown && lastBend != MidiEvent::bendCentre)))
+        sendBendCentre (sampleOffset, out);
+    bendSmoothInit = false;
     smoother.reset();
 }
 

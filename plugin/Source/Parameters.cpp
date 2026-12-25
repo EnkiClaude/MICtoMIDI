@@ -16,6 +16,7 @@ namespace
     // parameters used 1). New parameters added later must use a higher hint.
     constexpr int v2 = 2;
     constexpr int v3 = 3; // mel_follow, mel_stability, mel_manual
+    constexpr int v4 = 4; // mel_bend_on, mel_bend_range, mel_bend_deadzone (no state migration)
 
     float clampTo (const NormalisableRange<float>& r, float v)
     {
@@ -48,9 +49,9 @@ namespace
 
     void addInt (AudioProcessorValueTreeState::ParameterLayout& layout, const String& paramId,
                  const String& name, int lo, int hi, int def,
-                 AudioParameterIntAttributes attributes = {})
+                 AudioParameterIntAttributes attributes = {}, int version = v2)
     {
-        layout.add (std::make_unique<AudioParameterInt> (ParameterID { paramId, v2 }, name, lo, hi,
+        layout.add (std::make_unique<AudioParameterInt> (ParameterID { paramId, version }, name, lo, hi,
                                                          clampTo (lo, hi, def), std::move (attributes)));
     }
 
@@ -144,6 +145,11 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
                mp.pitchFollow == PitchFollow::Lock ? 1 : 0, v3);
     addFloat (layout, id::melStability, "Melody Stability", { 0.0f, 1.0f, 0.01f }, kStabilityDefault, percent(), v3);
     addBool (layout, id::melManual, "Melody Manual Tracking", false, v3);
+    addBool (layout, id::melBendOn, "Melody Pitch Bend", mp.pitchBendEnabled, v4);
+    addInt (layout, id::melBendRange, "Melody Bend Range", 1, 24, mp.pitchBendRange,
+            AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (v) + " st"; }), v4);
+    addFloat (layout, id::melBendDeadZone, "Melody Bend Dead Zone", { 0.0f, 100.0f, 1.0f }, mp.pitchBendDeadZoneCents,
+              withUnit ("ct", 0), v4);
 
     // --- Beatbox ------------------------------------------------------------
     addFloat (layout, id::bbSensitivity, "Beatbox Onset Sensitivity", { 0.0f, 1.0f, 0.01f }, bp.onset.sensitivity, percent());
