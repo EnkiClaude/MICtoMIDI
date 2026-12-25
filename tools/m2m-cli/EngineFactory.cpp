@@ -112,6 +112,14 @@ namespace
             floatSetting<P> ("bendDeadZoneCents", "pitch bend: deviation that stays centred (cents)", &P::pitchBendDeadZoneCents),
             floatSetting<P> ("bendSmoothingMs", "pitch bend: one-pole smoothing (ms)", &P::pitchBendSmoothingMs),
             floatSetting<P> ("bendAmount", "pitch bend: 0..1 scale", &P::pitchBendAmount),
+            { "bendMode", "pitch bend: follow | hold (centred until a deliberate slide)", [] (P& p, const std::string& v)
+              {
+                  if (v == "follow") { p.pitchBendMode = PitchBendMode::Follow; return true; }
+                  if (v == "hold")   { p.pitchBendMode = PitchBendMode::Hold; return true; }
+                  return false;
+              } },
+            { "bendVibrato", "pitch bend: 0..1, how much of detected vibrato is bent", [] (P& p, const std::string& v)
+              { return parseFloat (v, p.pitchBendVibrato) && p.pitchBendVibrato >= 0.0f && p.pitchBendVibrato <= 1.0f; } },
         };
         return s;
     }
@@ -242,10 +250,13 @@ namespace
 {
     std::string bendDescription (const MelodyParams& p)
     {
-        char b[160];
-        std::snprintf (b, sizeof (b), " bend=on bendRange=%d bendDeadZoneCents=%g bendSmoothingMs=%g bendAmount=%g",
+        char b[224];
+        std::snprintf (b, sizeof (b), " bend=on bendRange=%d bendDeadZoneCents=%g bendSmoothingMs=%g bendAmount=%g"
+                                      " bendMode=%s bendVibrato=%g",
                        p.pitchBendRange, static_cast<double> (p.pitchBendDeadZoneCents),
-                       static_cast<double> (p.pitchBendSmoothingMs), static_cast<double> (p.pitchBendAmount));
+                       static_cast<double> (p.pitchBendSmoothingMs), static_cast<double> (p.pitchBendAmount),
+                       p.pitchBendMode == PitchBendMode::Hold ? "hold" : "follow",
+                       static_cast<double> (p.pitchBendVibrato));
         return b;
     }
 }

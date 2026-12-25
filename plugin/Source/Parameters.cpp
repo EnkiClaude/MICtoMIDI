@@ -17,6 +17,7 @@ namespace
     constexpr int v2 = 2;
     constexpr int v3 = 3; // mel_follow, mel_stability, mel_manual
     constexpr int v4 = 4; // mel_bend_on, mel_bend_range, mel_bend_deadzone (no state migration)
+    constexpr int v5 = 5; // mel_bend_mode, mel_bend_vibrato (no state migration: missing = default)
 
     float clampTo (const NormalisableRange<float>& r, float v)
     {
@@ -150,6 +151,9 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
             AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (v) + " st"; }), v4);
     addFloat (layout, id::melBendDeadZone, "Melody Bend Dead Zone", { 0.0f, 100.0f, 1.0f }, mp.pitchBendDeadZoneCents,
               withUnit ("ct", 0), v4);
+    addChoice (layout, id::melBendMode, "Melody Bend Mode", { "Follow", "Hold" },
+               mp.pitchBendMode == PitchBendMode::Hold ? 1 : 0, v5);
+    addFloat (layout, id::melBendVibrato, "Melody Bend Vibrato", { 0.0f, 1.0f, 0.01f }, mp.pitchBendVibrato, percent(), v5);
 
     // --- Beatbox ------------------------------------------------------------
     addFloat (layout, id::bbSensitivity, "Beatbox Onset Sensitivity", { 0.0f, 1.0f, 0.01f }, bp.onset.sensitivity, percent());

@@ -9,8 +9,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <vector>
 
 using namespace m2m;
@@ -489,4 +491,313 @@ TEST_CASE ("PitchBend: follows the output channel, relative to the snapped note"
         CHECK (e.channel == 5);
     const int expected = centre + static_cast<int> (std::lround (40.0 / 200.0 * 8192.0));
     CHECK (std::abs (b[b.size() - 2].bend - expected) < 100); // ~2.4 ct detector tolerance
+}
+
+//==============================================================================
+// Bend mode (Follow / Hold) and vibrato amount.
+
+namespace
+{
+    /** A voice whose pitch follows `centsAt (t)` (cents re `hz`, t in seconds
+        from the tone's start); 0.1 s silence before, 0.2 s after. */
+    template <typename F>
+    std::vector<float> contourVoice (double seconds, double hz, F centsAt)
+    {
+        const std::array<double, 4> harm { 1.0, 0.5, 0.3, 0.2 };
+        const double amp = 0.25;
+        const auto pre = static_cast<std::size_t> (0.1 * sr);
+        const auto len = static_cast<std::size_t> (seconds * sr);
+        const double ramp = 0.01 * sr;
+        std::vector<float> out (pre + len + static_cast<std::size_t> (0.2 * sr), 0.0f);
+        double phase = 0.0;
+        for (std::size_t i = 0; i < len; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            phase += 2.0 * std::numbers::pi * hz * std::exp2 (centsAt (t) / 1200.0) / sr;
+            const double env = std::min ({ 1.0, static_cast<double> (i) / ramp, static_cast<double> (len - i) / ramp });
+            double s = 0.0;
+            for (std::size_t h = 0; h < harm.size(); ++h)
+                s += harm[h] * std::sin (static_cast<double> (h + 1) * phase);
+            out[pre + i] = static_cast<float> (amp * env * s / 2.0);
+        }
+        return out;
+    }
+
+    /** Sounding output pitch (note + bend, semitones) every millisecond in
+        [fromSec, toSec); NaN where no note sounds. */
+    std::vector<double> outputPitch (const std::vector<AbsEvent>& ev, int range, double fromSec, double toSec)
+    {
+        std::vector<double> v;
+        int note = -1, bend = centre;
+        std::size_t i = 0;
+        for (double t = fromSec; t < toSec; t += 0.001)
+        {
+            const auto s = static_cast<std::int64_t> (t * sr);
+            for (; i < ev.size() && ev[i].time <= s; ++i)
+            {
+                if (ev[i].type == MidiEvent::Type::NoteOn) note = ev[i].note;
+                else if (ev[i].type == MidiEvent::Type::NoteOff) note = -1;
+                else if (ev[i].type == MidiEvent::Type::PitchBend) bend = ev[i].bend;
+            }
+            v.push_back (note < 0 ? std::nan ("") : note + (bend - centre) * range / 8192.0);
+        }
+        return v;
+    }
+
+    struct Summary { double mean = 0.0, rms = 0.0, lo = 1e9, hi = -1e9; bool allSounding = true; };
+
+    /** Mean, RMS about `ref`, min and max of a pitch trace. */
+    Summary summarise (const std::vector<double>& v, double ref)
+    {
+        Summary s;
+        double sum = 0.0, sq = 0.0;
+        for (double x : v)
+        {
+            if (std::isnan (x)) { s.allSounding = false; continue; }
+            sum += x;
+            sq += (x - ref) * (x - ref);
+            s.lo = std::min (s.lo, x);
+            s.hi = std::max (s.hi, x);
+        }
+        const auto n = static_cast<double> (v.size());
+        s.mean = sum / n;
+        s.rms = std::sqrt (sq / n);
+        return s;
+    }
+
+    /** Vibrato growing over its first 200 ms to +-`cents` (wide vibrato
+        at full depth from the first frame can make Note lock choose the
+        neighbour note: a known limitation, see docs/research-next.md). */
+    std::vector<float> buildupVoice (double seconds, double hz, double cents, double vibHz)
+    {
+        return contourVoice (seconds, hz, [=] (double t)
+                             { return cents * std::min (1.0, t / 0.2) * std::sin (2.0 * std::numbers::pi * vibHz * t); });
+    }
+
+    bool allBendsCentred (const std::vector<AbsEvent>& ev)
+    {
+        for (const auto& e : ev)
+            if (e.type == MidiEvent::Type::PitchBend && e.bend != centre)
+                return false;
+        return true;
+    }
+
+    MelodyParams holdParams (PitchFollow follow)
+    {
+        auto p = bendParams (follow);
+        p.pitchBendMode = PitchBendMode::Hold;
+        return p;
+    }
+
+    /** Jitter: random knots +-25 ct every 20-40 ms (cosine interpolated) on a
+        slow +-20 ct drift: an unsteady but held note. */
+    std::vector<float> jitterVoice (double seconds, double hz, std::uint64_t seed)
+    {
+        Rng rng (seed);
+        std::vector<double> knotT { 0.0 }, knotV { 0.0 };
+        while (knotT.back() < seconds + 0.1)
+        {
+            knotT.push_back (knotT.back() + 0.02 + 0.02 * (0.5 * (rng.bipolar() + 1.0)));
+            knotV.push_back (25.0 * rng.bipolar());
+        }
+        return contourVoice (seconds, hz, [&] (double t)
+        {
+            std::size_t k = 0;
+            while (knotT[k + 1] < t)
+                ++k;
+            const double f = (t - knotT[k]) / (knotT[k + 1] - knotT[k]);
+            const double c = 0.5 - 0.5 * std::cos (std::numbers::pi * f);
+            return knotV[k] + (knotV[k + 1] - knotV[k]) * c + 20.0 * std::sin (2.0 * std::numbers::pi * 0.7 * t);
+        });
+    }
+
+    /** A3 with vibrato, a glide of `semis` over 150 ms, the new pitch with
+        vibrato, a glide back and the first pitch again. */
+    std::vector<float> glideVoice (double semis, double vibCents, double& glideEnd, double& backEnd)
+    {
+        constexpr double a = 0.6, g = 0.15, b = 0.7;
+        glideEnd = 0.1 + a + g;
+        backEnd = glideEnd + b + g;
+        return contourVoice (a + g + b + g + 0.6, 220.0, [=] (double t)
+        {
+            const double vib = vibCents * std::sin (2.0 * std::numbers::pi * 5.5 * t);
+            const double c = 100.0 * semis;
+            if (t < a) return vib;
+            if (t < a + g) return vib + c * (t - a) / g;
+            if (t < a + g + b) return vib + c;
+            if (t < a + g + b + g) return vib + c * (1.0 - (t - a - g - b) / g);
+            return vib;
+        });
+    }
+}
+
+TEST_CASE ("PitchBend: defaults are Follow and vibrato 100 %", "[melody][bend][hold]")
+{
+    // (Bit-identity of the default output with the bend before these
+    // settings existed was checked on every melody scenario; the gates
+    // m2m_cli_gate_melody_bend / _lock_bend run the default path.)
+    const MelodyParams p;
+    CHECK (p.pitchBendMode == PitchBendMode::Follow);
+    CHECK (p.pitchBendVibrato == 1.0f);
+}
+
+TEST_CASE ("PitchBend: Hold keeps the bend centred through vibrato", "[melody][bend][hold]")
+{
+    struct Case { double cents, hz; PitchFollow follow; bool buildup; };
+    for (const auto& c : { Case { 50.0, 5.5, PitchFollow::Lock, false }, Case { 50.0, 7.0, PitchFollow::Lock, false },
+                           Case { 50.0, 5.5, PitchFollow::Free, false }, Case { 50.0, 7.0, PitchFollow::Free, false },
+                           Case { 80.0, 6.0, PitchFollow::Lock, true }, Case { 100.0, 5.5, PitchFollow::Lock, true } })
+    {
+        CAPTURE (c.cents, c.hz, c.follow == PitchFollow::Lock);
+        const auto sig = c.buildup ? buildupVoice (2.0, 220.0, c.cents, c.hz) : voice (2.0, 220.0, c.cents, c.hz);
+        const auto ev = run (sig, holdParams (c.follow));
+        CHECK (noteOns (ev) == std::vector<int> { 57 });
+        CHECK (allBendsCentred (ev));
+        // Follow bends the same voice (the vibrato is really there).
+        CHECK (bends (run (sig, bendParams (c.follow))).size() > 100);
+    }
+
+    // Vibrato growing to +-70..100 ct (Note lock, one note per tone).
+    const auto sc = test::makeScenario ("wide_vibrato_buildup", sr);
+    REQUIRE (sc.has_value());
+    const auto ev = run (sc->audio, holdParams (PitchFollow::Lock));
+    CHECK (noteOns (ev).size() == sc->notes.size());
+    CHECK (allBendsCentred (ev));
+}
+
+TEST_CASE ("PitchBend: Hold keeps the bend centred through jitter and drift", "[melody][bend][hold]")
+{
+    for (std::uint64_t seed : { 1u, 2u, 3u })
+    {
+        CAPTURE (seed);
+        const auto sig = jitterVoice (2.0, 220.0, seed);
+        for (auto follow : { PitchFollow::Lock, PitchFollow::Free })
+        {
+            const auto ev = run (sig, holdParams (follow));
+            CHECK (noteOns (ev) == std::vector<int> { 57 });
+            CHECK (allBendsCentred (ev));
+        }
+        CHECK (bends (run (sig, bendParams (PitchFollow::Lock))).size() > 50); // Follow: the jitter is bent
+    }
+}
+
+TEST_CASE ("PitchBend: Hold follows a deliberate glide and recentres after the glide back", "[melody][bend][hold]")
+{
+    for (double semis : { 1.0, 2.0, -1.5 })
+        for (double vib : { 0.0, 40.0 })
+        {
+            CAPTURE (semis, vib);
+            double glideEnd = 0.0, backEnd = 0.0;
+            const auto sig = glideVoice (semis, vib, glideEnd, backEnd);
+            auto p = holdParams (PitchFollow::Lock);
+            p.lockLeapSemitones = 0.0f; // keep the note through the 2-semitone glide too
+            p.pitchBendRange = 12;      // room for 2 semitones plus vibrato
+            const auto ev = run (sig, p);
+            REQUIRE (noteOns (ev) == std::vector<int> { 57 });
+            CHECK (notesStartCentred (ev));
+
+            // Before the glide: centred.
+            const auto before = summarise (outputPitch (ev, p.pitchBendRange, 0.3, glideEnd - 0.15), 57.0);
+            CHECK (before.lo == 57.0);
+            CHECK (before.hi == 57.0);
+
+            // At the new pitch: there by 100 ms after the glide, then in tune
+            // (and the vibrato comes through at 100 %).
+            const auto soon = summarise (outputPitch (ev, p.pitchBendRange, glideEnd + 0.1, glideEnd + 0.15), 57.0 + semis);
+            CHECK (soon.rms < 0.25 + vib * 0.01);
+            const auto held = summarise (outputPitch (ev, p.pitchBendRange, glideEnd + 0.2, backEnd - 0.2), 57.0 + semis);
+            CHECK (std::abs (held.mean - (57.0 + semis)) < 0.06);
+            if (vib > 0.0)
+                CHECK (held.hi - held.lo > 0.6);
+
+            // Back on the first pitch: centred again.
+            const auto after = summarise (outputPitch (ev, p.pitchBendRange, backEnd + 0.3, backEnd + 0.55), 57.0);
+            CHECK (after.lo == 57.0);
+            CHECK (after.hi == 57.0);
+        }
+}
+
+TEST_CASE ("PitchBend: vibrato amount scales the vibrato around its centre", "[melody][bend][vibrato]")
+{
+    struct Case { double cents, hz; bool buildup; };
+    for (const auto& c : { Case { 50.0, 5.5, false }, Case { 50.0, 7.0, false }, Case { 80.0, 6.0, true },
+                           Case { 100.0, 5.5, true } })
+    {
+        const auto sig = c.buildup ? buildupVoice (2.0, 220.0, c.cents, c.hz) : voice (2.0, 220.0, c.cents, c.hz);
+        double rms[3] {};
+        const float amounts[3] { 1.0f, 0.5f, 0.0f };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto p = bendParams (PitchFollow::Lock);
+            p.pitchBendDeadZoneCents = 0.0f;
+            p.pitchBendVibrato = amounts[i];
+            const auto ev = run (sig, p);
+            REQUIRE (noteOns (ev) == std::vector<int> { 57 });
+            CHECK (notesStartCentred (ev));
+            // From 0.6 s into the tone (vibrato found after about a period).
+            const auto s = summarise (outputPitch (ev, p.pitchBendRange, 0.7, 2.0), 57.0);
+            CHECK (s.allSounding);
+            CHECK (std::abs (s.mean - 57.0) < 0.05);
+            rms[i] = s.rms * 100.0;
+            std::printf ("[bend vibrato] +/-%g ct @ %g Hz, amount %.0f %%: RMS %.1f ct, %zu bends\n", c.cents, c.hz,
+                         100.0 * amounts[i], rms[i], bends (ev).size());
+        }
+        CAPTURE (c.cents, c.hz, rms[0], rms[1], rms[2]);
+        CHECK (std::abs (rms[0] - c.cents / std::sqrt (2.0)) < 0.15 * c.cents / std::sqrt (2.0)); // 100 %: the vibrato
+        CHECK (rms[1] / rms[0] > 0.42);                                                          // 50 %: half
+        CHECK (rms[1] / rms[0] < 0.58);
+        CHECK (rms[2] < 10.0);                                                                   // 0 %: flat
+    }
+}
+
+TEST_CASE ("PitchBend: vibrato amount 0 still passes a deliberate glide", "[melody][bend][vibrato]")
+{
+    for (double semis : { 2.0, -1.0 })
+    {
+        CAPTURE (semis);
+        double glideEnd = 0.0, backEnd = 0.0;
+        const auto sig = glideVoice (semis, 50.0, glideEnd, backEnd);
+        auto p = bendParams (PitchFollow::Lock);
+        p.lockLeapSemitones = 0.0f;
+        p.pitchBendRange = 12;
+        p.pitchBendVibrato = 0.0f;
+        const auto ev = run (sig, p);
+        REQUIRE (noteOns (ev) == std::vector<int> { 57 });
+        const auto vibrato = summarise (outputPitch (ev, p.pitchBendRange, 0.5, glideEnd - 0.15), 57.0);
+        CHECK (vibrato.rms < 0.1);
+        const auto soon = summarise (outputPitch (ev, p.pitchBendRange, glideEnd, glideEnd + 0.05), 57.0 + semis);
+        CHECK (soon.rms < 0.6); // the glide comes through as it happens (here: still partly the vibrato part)
+        const auto held = summarise (outputPitch (ev, p.pitchBendRange, glideEnd + 0.3, backEnd - 0.2), 57.0 + semis);
+        CHECK (std::abs (held.mean - (57.0 + semis)) < 0.06);
+        CHECK (held.rms < 0.12); // its vibrato is flattened again once found
+    }
+}
+
+TEST_CASE ("PitchBend: Hold and vibrato amount: notes unchanged, block-size invariant", "[melody][bend][hold]")
+{
+    double glideEnd = 0.0, backEnd = 0.0;
+    auto sig = glideVoice (2.0, 60.0, glideEnd, backEnd);
+    const auto more = jitterVoice (1.0, 262.0, 9);
+    sig.insert (sig.end(), more.begin(), more.end());
+
+    for (auto follow : { PitchFollow::Free, PitchFollow::Lock })
+        for (auto mode : { PitchBendMode::Follow, PitchBendMode::Hold })
+            for (float vib : { 0.0f, 0.5f })
+            {
+                CAPTURE (follow == PitchFollow::Lock, mode == PitchBendMode::Hold, vib);
+                auto p = bendParams (follow);
+                p.pitchBendMode = mode;
+                p.pitchBendVibrato = vib;
+                const auto reference = run (sig, p, 128);
+                CHECK (monophonicInvariantsHold (reference));
+                CHECK (notesStartCentred (reference));
+                for (int block : { 1, 441, 4096 })
+                    CHECK (run (sig, p, block) == reference);
+
+                auto off = p;
+                off.pitchBendEnabled = false;
+                auto withoutBends = reference;
+                std::erase_if (withoutBends, [] (const AbsEvent& e) { return e.type == MidiEvent::Type::PitchBend; });
+                CHECK (run (sig, off) == withoutBends);
+            }
 }

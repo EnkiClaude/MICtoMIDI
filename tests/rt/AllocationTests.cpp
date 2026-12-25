@@ -185,6 +185,24 @@ namespace
             buf.clear();
             e.flush (buf, 0);
         });
+        MelodyParams bendHold = bendLock;
+        bendHold.pitchBendMode = PitchBendMode::Hold;
+        bendHold.pitchBendVibrato = 0.3f;
+        MelodyParams bendVib0 = bendFree;
+        bendVib0.pitchBendVibrato = 0.0f;
+        expectNoAllocation (("melody: pitch bend Hold / vibrato amount (mode + amount change mid-note) + flush" + sfx).c_str(), [&]
+        {
+            e.setParams (bendHold);
+            feed (e, b, 256, buf);
+            e.setParams (bendVib0);
+            feed (e, u, 37, buf);
+            e.setParams (bendHold);
+            feed (e, bHalf, 4096, buf);
+            e.reset();
+            feed (e, l, 512, buf);
+            buf.clear();
+            e.flush (buf, 0);
+        });
         expectNoAllocation (("melody: reset + process (block 4096)" + sfx).c_str(), [&]
         {
             e.reset();

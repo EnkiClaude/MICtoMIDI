@@ -54,7 +54,8 @@ sets `changeHysteresisCents`, `minStableMs`, `medianFrames`, `smoothingMs`,
 values), `lockSettleMs`, `lockLeapSemitones`, `lockLeapMs`,
 `lockRetriggerBoost`, `bend` (`on` | `off`, pitch-bend output, see
 "Pitch bend"), `bendRange` (1..24 semitones), `bendDeadZoneCents`,
-`bendSmoothingMs`, `bendAmount` (0..1). Beatbox:
+`bendSmoothingMs`, `bendAmount` (0..1), `bendMode` (`follow` | `hold`),
+`bendVibrato` (0..1, how much of detected vibrato is bent). Beatbox:
 `onset.sensitivity`, `onset.refractoryMs`, `onset.minLevelDb`,
 `analysisWindowMs`, `classifier` (`rules|calibrated`), `classifier.minScore`,
 `gateMs`, `velocityWindowMs`, `highPassHz`. An unknown key or a bad value is
@@ -88,7 +89,7 @@ Prints name, category and a description for each built-in scenario.
 ```
 m2m-cli eval --mode <mode> [--scenarios a,b,c|all|all-melody|all-beatbox|all-trigger]
              [--report r.json] [--baseline b.json] [--write-baseline b.json]
-             [--block N] [--tolerance-ms T] [--sample-rate SR]
+             [--block N] [--tolerance-ms T] [--sample-rate SR] [--max-bend-rms-cents C]
 ```
 
 - Builds the scenarios in memory (default: all scenarios of the mode's
@@ -101,6 +102,8 @@ m2m-cli eval --mode <mode> [--scenarios a,b,c|all|all-melody|all-beatbox|all-tri
 - `--write-baseline`: stores the current metrics as a baseline (see below).
 - `--baseline`: compares against a stored baseline; exits **4** if any gate
   fails, printing each regression.
+- `--max-bend-rms-cents C` (melody, bend on): exits **4** if any scenario's
+  pitch-bend RMS (cents, time-weighted while a note sounds) is above C.
 
 ### `take` — replay a recorded take
 
@@ -322,11 +325,14 @@ so for Lock a low-to-default Stability is best, for Free a higher one.
 
 ### Pitch bend (melody, `--set bend=on`)
 
-Optional pitch-bend output (plugin: *Pitch bend* / *Bend range* under
-*Scale & bend*, *Bend dead zone* in Advanced; parameters `mel_bend_on`,
-`mel_bend_range`, `mel_bend_deadzone`). Off by default, and it never
-changes the notes: the eval gates run a second time with it on against the
-same baselines (`m2m_cli_gate_melody_bend`, `m2m_cli_gate_melody_lock_bend`).
+Optional pitch-bend output (plugin: *Pitch bend* / *Bend range* / *Bend
+mode* under *Scale & bend*, *Bend dead zone* and *Bend vibrato* in
+Advanced; parameters `mel_bend_on`, `mel_bend_range`, `mel_bend_mode`,
+`mel_bend_deadzone`, `mel_bend_vibrato`). Off by default, and it never
+changes the notes: the eval gates run again with it on against the same
+baselines (`m2m_cli_gate_melody_bend`, `m2m_cli_gate_melody_lock_bend`,
+`m2m_cli_gate_melody_lock_bend_hold` with Hold and vibrato 50 %,
+`m2m_cli_gate_melody_bend_vibrato0`).
 
 - Bend = smoothed sung pitch − the tracker's note (after scale snap, before
   transpose), in semitones → one-pole smoothing (`bendSmoothingMs`, 10 ms)
@@ -349,9 +355,59 @@ same baselines (`m2m_cli_gate_melody_bend`, `m2m_cli_gate_melody_lock_bend`).
   notes. Unit test bound: ≤ 250/s on 5–7 Hz vibrato up to ±70 ct
   (measured ~190–240/s). Without the 4 ms limit a 6 Hz ±50 ct vibrato sent
   ~335/s.
-- `eval` prints `pitch bends: N (X/s mean, Y in the busiest second)` per
-  scenario when bends were sent (report: `"pitchBends"`). Takes replay
-  bends sample-exactly (`m2m-cli take --expect-identical`).
+- `eval` prints `pitch bends: N (X/s mean, Y in the busiest second), RMS
+  Z ct while a note sounds` per scenario when bends were sent (report:
+  `"pitchBends"`). Takes replay bends sample-exactly (`m2m-cli take
+  --expect-identical`).
+
+#### Vibrato amount and bend mode (`bendVibrato`, `bendMode`)
+
+Defaults (`bendMode=follow`, `bendVibrato=1`) give exactly the bend above:
+every melody scenario's MIDI output (Free; Lock range 12; Lock dead zone 0)
+was compared byte for byte with the build before these settings existed.
+
+- **Vibrato amount** (`bendVibrato`, plugin *Bend vibrato*, 0–100 %): a
+  `VibratoTracker` on the smoothed pitch finds vibrato (peaks and troughs
+  40–125 ms apart, swing 60–250 ct: ±30..125 ct at 4–12.5 Hz). While it is
+  present the pitch is split into the vibrato centre (one-pole 40 ms) and
+  the vibrato part; the part inside ±(1.5 × extent + 20 ct) of the centre
+  is scaled by the amount, anything beyond it (a glide) passes unchanged,
+  and a move beyond it ends the split until vibrato is found again. The
+  split fades in over 60 ms and out over 25 ms. Vibrato is found about one
+  period after it starts, so its first cycle still passes; narrower or
+  irregular vibrato (e.g. `unsteady_sustained`) is not detected and passes
+  as before (the dead zone handles most of it).
+- **Hold** (`bendMode=hold`, IntelliBend-style): the bend stays centred
+  while a note is held with vibrato, jitter or small drift, and follows
+  only a deliberate move away. A centre estimate of the deviation (the
+  vibrato centre while vibrato is present, otherwise a 60 ms one-pole of
+  the deviation, starting at 0 at each NoteOn) must stay beyond
+  max (50 ct, 2 × dead zone) for 50 ms; the bend then fades in over 30 ms
+  and is the Follow bend (with the vibrato amount). It disengages, fading
+  out over 60 ms, once the estimate has stayed inside max (25 ct, dead zone)
+  for 100 ms. Every NoteOn starts disengaged. A slide in Note lock comes
+  through ~50–100 ms after it starts (unit test: within 100 ms after a
+  150 ms glide of 1–2 semitones ends, in tune 200 ms after). With *Follow
+  pitch* a slide past the hysteresis changes the note anyway, so Hold
+  sends almost nothing there. Wander of ±50–80 ct (`unsteady_sustained`)
+  does engage it: that is as large as a small deliberate bend.
+- Measured (eval, bend RMS while a note sounds, Note lock, dead zone 15):
+
+  | scenario | Follow 100 % | Follow 50 % | Follow 0 % | Hold 100 % |
+  |---|---|---|---|---|
+  | `vibrato` (±50 ct) | 31.8 ct | 15.4 | 13.4 | 0.0 |
+  | `tremolo_vibrato` (±40 ct) | 25.0 | 11.3 | 11.9 | 0.0 |
+  | `wide_vibrato_buildup` (±70..100 ct) | 51.0 | 30.7 | 24.9 | 0.0 |
+  | `pitch_drift` (±30 ct) | 17.8 | 17.8 | 17.8 | 0.0 |
+  | `unsteady_sustained` | 36.4 | 36.4 | 36.4 | 21.2 |
+
+  After the first vibrato cycle (unit test, dead zone 0, from 0.6 s into a
+  2 s tone) the amount scales the RMS exactly: ±50 ct at 5.5 Hz gives
+  33.4 / 16.6 / 0.0 ct at 100 / 50 / 0 %, ±100 ct (built up) 66.8 / 33.4 / 0.5.
+  Hold also cuts the message rate (one centre per note on vibrato).
+  Gates: `m2m_cli_gate_bend_hold_centred` (Hold, ≤ 1 ct RMS on six
+  held-note scenarios), `m2m_cli_gate_bend_vibrato0` (0 %, ≤ 16 ct on
+  `vibrato` and `tremolo_vibrato`).
 
 ### Low voices (melody latency)
 

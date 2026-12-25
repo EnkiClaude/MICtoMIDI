@@ -5,6 +5,7 @@
 #include "m2m/audio/Preprocessor.h"
 #include "m2m/melody/NoteTracker.h"
 #include "m2m/melody/RetriggerDetector.h"
+#include "m2m/melody/VibratoTracker.h"
 #include "m2m/midi/VelocityMapper.h"
 #include "m2m/pitch/MpmDetector.h"
 #include "m2m/pitch/PitchSmoother.h"
@@ -25,6 +26,13 @@ enum class PitchAlgorithm : std::uint8_t { Yin, Mpm };
           pitch after each (re-)articulation and is then held whatever the
           pitch does (see NoteTracker, "Note lock"). */
 enum class PitchFollow : std::uint8_t { Free, Lock };
+
+/** How the pitch bend follows the voice while a note is held.
+    Follow: the bend follows the sung pitch (minus the dead zone).
+    Hold:   the bend stays centred through vibrato, jitter and small drift,
+            and follows only a deliberate move away from the note (see
+            MelodyEngine, "Bend mode Hold"). */
+enum class PitchBendMode : std::uint8_t { Follow, Hold };
 
 /** All Melody Mode parameters (PLAN.md section 4). Defaults suit a singing voice. */
 struct MelodyParams
@@ -75,6 +83,9 @@ struct MelodyParams
     float pitchBendDeadZoneCents = 15.0f;  // |sung - note| below this stays centred (0..100)
     float pitchBendSmoothingMs  = 10.0f;   // one-pole on the deviation (0..200, 0 = off)
     float pitchBendAmount       = 1.0f;    // 0..1, scales the bend (1 = follow the voice exactly)
+    // Appended; Follow + vibrato 1 = the bend before these existed (bit-identical).
+    PitchBendMode pitchBendMode = PitchBendMode::Follow;
+    float pitchBendVibrato      = 1.0f;    // 0..1, how much of detected vibrato is bent (0 = flat note, glides only)
 };
 
 /** Melody Mode: monophonic voice -> MIDI notes. Deterministic DSP only.
@@ -115,7 +126,30 @@ struct MelodyParams
     then a centre is sent if no note started; a NoteOn recentres first anyway.
     flush() recentres after its NoteOff; reset()/prepare() recentre at the
     start of the next process()/flush(); disabling bend while bent sends a
-    centre at the next hop. With bend never enabled nothing is ever sent. */
+    centre at the next hop. With bend never enabled nothing is ever sent.
+
+    Vibrato amount (pitchBendVibrato < 1): a VibratoTracker on the smoothed
+    pitch finds vibrato (peaks and troughs 40-125 ms apart, swing 60-250 ct,
+    so +-30..125 ct at 4-12.5 Hz). While it is present the pitch is split
+    into its centre (the tracker's centre, one-pole 40 ms) and the vibrato
+    part r = pitch - centre, and the part of r inside the vibrato band
+    (+-(1.5 extent + 20 ct)) is scaled by pitchBendVibrato; anything beyond
+    the band (a glide) passes unchanged. A move beyond the band also ends
+    the vibrato split until vibrato is found again after it. The split fades
+    in over 60 ms and out over 25 ms (no jumps). Vibrato is found about one
+    period after it starts, so its first cycle still passes; narrower
+    vibrato is not detected (the dead zone handles most of it).
+
+    Bend mode Hold: a centre estimate of the deviation (the vibrato centre
+    while vibrato is present, otherwise a 60 ms one-pole of the deviation)
+    must stay beyond max (50 ct, 2 x dead zone) for 50 ms before the bend
+    engages (fading in over 30 ms); it disengages (fading out over 60 ms)
+    once the estimate has stayed inside max (25 ct, dead zone) for 100 ms.
+    While disengaged the bend is centred; while engaged it is the Follow
+    bend (with the vibrato amount). Every NoteOn starts disengaged. So a
+    held note with vibrato or jitter keeps the bend centred and a slide in
+    Note lock comes through about 50-100 ms late. Neither setting changes
+    the notes or the note-on timing. */
 class MelodyEngine final : public IEngine
 {
 public:
@@ -166,7 +200,9 @@ private:
     void sendNoteOff (int offset, MidiEventBuffer& out) noexcept;
     bool retryPendingOff (int offset, MidiEventBuffer& out) noexcept;
     bool sendBendCentre (int offset, MidiEventBuffer& out) noexcept;
-    void updatePitchBend (bool usable, float pitch, int offset, MidiEventBuffer& out) noexcept;
+    void updatePitchBend (bool usable, float pitch, std::int64_t t, int offset, MidiEventBuffer& out) noexcept;
+    float shapeBendDeviation (float pitch, std::int64_t t) noexcept;
+    void resetBendShape() noexcept;
     IPitchDetector& detector() noexcept;
 
     MelodyParams params;
@@ -214,6 +250,21 @@ private:
     int bendHopsSinceSend = 0;    // hops since the last bend (saturates at bendIntervalHops)
     int bendRecentreHops = 125;   // no note for this long -> recentre
     int bendIdleHops = 0;         // hops without a note while bent
+
+    // Vibrato amount and Hold mode (see the class comment).
+    VibratoTracker bendVib;
+    float vibWeight = 0.0f;       // 0..1, how much the vibrato split applies (fades)
+    float vibCentre = 0.0f;       // smoothed vibrato centre (MIDI pitch)
+    float vibBand = 0.0f;         // semitones around the centre that count as vibrato
+    std::int64_t vibBreakTime = -1; // a move beyond the band: vibrato counts only from extrema after this
+    float vibCentreCoeff = 0.0f, vibFadeIn = 0.0f, vibFadeOut = 0.0f;
+    bool holdInit = false;
+    bool holdEngaged = false;
+    int holdCount = 0;            // hops the engage / release condition has held
+    float holdSlow = 0.0f;        // slow one-pole of the deviation (semitones)
+    float holdGain = 0.0f;        // 0..1, fades with holdEngaged
+    float holdSlowCoeff = 0.0f, holdGainIn = 0.0f, holdGainOut = 0.0f;
+    int holdEngageHops = 25, holdReleaseHops = 50;
 
     float telemetryHz = 0.0f, telemetryMidi = 0.0f, telemetryConfidence = 0.0f;
     float telemetryLevelDb = -120.0f;

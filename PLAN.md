@@ -131,7 +131,8 @@ Scale/key snap (Off, Chromatic, Major, Minor, …, Root) · Transpose (semitones
 Velocity sensitivity · Velocity curve · Fixed-velocity option · MIDI channel.
 
 Pitch-bend output (optional, configurable bend range and dead zone): done,
-see docs/m2m-cli.md "Pitch bend". Later: MPE.
+see docs/m2m-cli.md "Pitch bend"; with a vibrato amount and a Hold mode
+(centred until a deliberate slide), same section. Later: MPE.
 
 ---
 

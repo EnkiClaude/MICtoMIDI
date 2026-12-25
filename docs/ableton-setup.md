@@ -180,6 +180,17 @@ bend carries the difference between what you sing and that note.
    this is not bent, so held notes stay in tune. Lower it for more
    expression, raise it if steady notes sound wobbly. Above twice the dead
    zone the bend follows your pitch exactly.
+4. **Bend mode** (shown once Pitch bend is on): *Follow* (default) bends
+   with everything you do. *Hold* keeps the bend centred while you hold a
+   note, whatever your vibrato or wobble does, and only bends when you
+   slide away on purpose (about half a semitone or more, for a moment);
+   sliding back returns it to centre. Use Hold when you want clean held
+   notes but still want slides.
+5. **Bend vibrato** (in **Advanced**, default 100 %): how much of your
+   vibrato goes into the bend. 0 % gives a flat, steady note (slides still
+   come through), 50 % a gentler vibrato. It acts once the vibrato has been
+   recognised (about one wobble after it starts) and only on regular
+   vibrato.
 
 Details: every note starts in tune (a centre bend is sent right before
 each note); after a note ends the bend is held for a quarter second, so
