@@ -12,6 +12,7 @@
 
 #include <m2m/melody/Stability.h>
 
+#include <algorithm>
 #include <iostream>
 
 namespace
@@ -331,7 +332,7 @@ int main (int argc, char** argv)
 
         juce::String err;
         ok &= p.startTake (err);
-        feed (p, std::vector<float> (sr * 71, 0.0f)); // 1:11 elapsed
+        feed (p, std::vector<float> ((size_t) (sr * 71), 0.0f)); // 1:11 elapsed
         ok &= snapshot (p, s, dir.getChildFile ("take-recording.png"), w, h);
         ok &= snapshot (p, s, dir.getChildFile ("take-recording-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
         p.stopTake();
@@ -368,7 +369,7 @@ int main (int argc, char** argv)
         setParam (p, m2m::params::id::mode, 1.0f);
         feed (p, std::vector<float> (blockSize, 0.0f));
         ok &= p.startTake (err);
-        feed (p, std::vector<float> (sr * 3, 0.0f));
+        feed (p, std::vector<float> ((size_t) (sr * 3), 0.0f));
         ok &= snapshot (p, {}, dir.getChildFile ("take-recording-beatbox.png"), w, h);
         p.stopTake();
         feed (p, std::vector<float> (blockSize, 0.0f));

@@ -1,4 +1,4 @@
-# Manual test checklist: Ableton Live (macOS)
+# Manual test checklist: Ableton Live (macOS; Windows stub at the end)
 
 This checklist covers the real Melody and Beatbox modes on a real Mac with a
 real microphone in Ableton Live. Things that can't be checked automatically on
@@ -202,3 +202,40 @@ Takes are in *Music → MICtoMIDI Takes*. Please also check:
 - [ ] Record take works in the plugin inside Live.
 - [ ] **Show in Finder** opens Finder with the take folder selected.
 - [ ] The saved take's `take.wav` plays back your voice.
+
+---
+
+## Windows checklist (stub)
+
+Windows builds are made and tested in CI (unit tests, regression gates,
+VST3 hosting smoke test, pluginval) but **have not been tried on a real PC
+yet**. If you have one, please run this short list and report as above
+(plus your Windows version and audio interface / driver: ASIO, WASAPI…).
+Setup: [ableton-setup.md → Installing (Windows)](ableton-setup.md#installing-windows).
+
+Get the build: latest CI run → *Artifacts* → **MICtoMIDI-windows-x64**, unzip.
+
+### W1. VST3 in Live
+
+- [ ] `MICtoMIDI.vst3` copied to `C:\Program Files\Common Files\VST3\`.
+- [ ] After *Preferences → Plug-Ins → Rescan* (with **Use VST3 Plug-In
+      System Folders** on), Live lists MICtoMIDI under **VST3** as an
+      instrument: yes / no
+- [ ] Section A (sidechain routing) works: track 3 plays.
+- [ ] Melody (B) and Beatbox (C) behave as on the Mac (spot check:
+      a slow scale, a simple beat).
+- [ ] Record take: the take folder appears in *Music\MICtoMIDI Takes*;
+      **Show in Explorer** opens it.
+- [ ] Latency (D): header value ____ ms, measured offset ____ ms.
+
+### W2. Standalone app + loopMIDI
+
+- [ ] `MICtoMIDI.exe` starts (after SmartScreen *More info → Run anyway*).
+- [ ] Without a MIDI output picked, the bottom line says to use the VST3
+      or loopMIDI.
+- [ ] With loopMIDI installed and its port picked in *Options →
+      Audio/MIDI Settings → MIDI Output*, the top right says
+      **MIDI out: <port name>**.
+- [ ] Live receives the notes on the loopMIDI input; Melody and Beatbox
+      both play.
+- [ ] Quit and reopen: the MIDI output choice and the last mode are kept.

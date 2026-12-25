@@ -156,3 +156,82 @@ jobs:
         with:
           name: MICtoMIDI-macOS-installer-unsigned
           path: ${{ env.PKG }}
+
+  windows:
+    name: Core + plugin build, gates, pluginval (Windows x64, MSVC)
+    runs-on: windows-latest
+    # Ninja + the MSVC developer environment (ilammy/msvc-dev-cmd): the same
+    # single-config layout (build/.../Release/...) as the Linux and macOS jobs.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        id: build
+        run: cmake --build build -- -k 0   # keep going: report every compile error at once
+      - name: Test (unit tests, real-time safety, regression gates, take replay)
+        run: ctest --test-dir build --output-on-failure
+      - name: Gate metrics identical to the committed (Linux) baselines
+        # Run even when an earlier test step failed, to see every problem in one run.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          # --write-baseline re-measures every scenario; its measured values
+          # (f1, onset error, false triggers, glide failures) must equal the
+          # committed ones (measured on Linux) exactly. The min*/max* gate
+          # lines are left out: some were adjusted by hand.
+          CLI=build/tools/m2m-cli/m2m-cli.exe
+          mkdir -p build/cmp
+          $CLI eval --mode melody --scenarios all-melody --baseline tests/baselines/melody.json --write-baseline build/cmp/melody.json > /dev/null || echo "exit code $?"
+          $CLI eval --mode melody --scenarios all-melody --set follow=lock --tolerance-ms 100 --baseline tests/baselines/melody_lock.json --write-baseline build/cmp/melody_lock.json > /dev/null || echo "exit code $?"
+          $CLI eval --mode beatbox --scenarios all-beatbox --baseline tests/baselines/beatbox.json --write-baseline build/cmp/beatbox.json > /dev/null || echo "exit code $?"
+          measured() { grep -vE '"(min|max)[A-Z]' "$1"; }
+          status=0
+          for b in melody melody_lock beatbox; do
+            measured tests/baselines/$b.json > build/cmp/$b.linux.txt
+            measured build/cmp/$b.json > build/cmp/$b.windows.txt
+            if diff -u build/cmp/$b.linux.txt build/cmp/$b.windows.txt; then
+              echo "$b: identical to Linux"
+            else
+              status=1
+            fi
+          done
+          exit $status
+      - name: Hosting smoke test
+        # Run even when an earlier test step failed, to see every problem in one run.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: build/tools/plugin-smoke-test/m2m_plugin_smoke_test_artefacts/Release/m2m_plugin_smoke_test.exe build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3
+      - name: pluginval
+        # Run even when an earlier test step failed, to see every problem in one run.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # bash, not PowerShell: pluginval.exe is a GUI-subsystem program, which
+        # PowerShell starts without waiting for it (nor for its exit code).
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y -opluginval pluginval.zip > /dev/null
+          ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process \
+            --validate build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3
+      - name: Package unsigned build
+        # Run even when an earlier test step failed, to see every problem in one run.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          $out = "MICtoMIDI-windows-x64"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item -Recurse build/plugin/MICtoMIDI_artefacts/Release/VST3/MICtoMIDI.vst3 $out/
+          Copy-Item build/plugin/MICtoMIDI_artefacts/Release/Standalone/MICtoMIDI.exe $out/
+          Copy-Item packaging/windows/INSTALL.txt $out/
+          Get-ChildItem -Recurse $out | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MICtoMIDI-windows-x64
+          path: MICtoMIDI-windows-x64/
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-gate-compare
+          path: build/cmp/
+          if-no-files-found: ignore
