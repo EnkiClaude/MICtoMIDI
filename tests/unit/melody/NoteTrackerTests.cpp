@@ -264,3 +264,113 @@ TEST_CASE ("RetriggerDetector: rise, refractory and level floor", "[melody][trac
 
     CHECK (RetriggerDetector::riseDbForSensitivity (0.0f) > RetriggerDetector::riseDbForSensitivity (1.0f));
 }
+
+namespace
+{
+    TrackerFrame usableFrame (std::int64_t t, float pitch, float rawPitch)
+    {
+        TrackerFrame f;
+        f.time = t;
+        f.pitch = pitch;
+        f.rawPitch = rawPitch;
+        f.voiced = true;
+        f.confidence = 0.95f;
+        f.levelDb = -12.0f;
+        f.peakDb = -12.0f;
+        return f;
+    }
+
+    /** Frame index (1-based) of the first note-on, or -1. */
+    int firstNoteOnFrame (NoteTracker& tr, int step, const std::vector<std::pair<float, float>>& frames)
+    {
+        TrackerEvent ev[NoteTracker::maxEventsPerFrame];
+        for (std::size_t i = 0; i < frames.size(); ++i)
+        {
+            const auto t = static_cast<std::int64_t> (i + 1) * step;
+            const int n = tr.process (usableFrame (t, frames[i].first, frames[i].second), ev);
+            for (int k = 0; k < n; ++k)
+                if (ev[k].noteOn)
+                    return static_cast<int> (i + 1);
+        }
+        return -1;
+    }
+}
+
+TEST_CASE ("NoteTracker: the stability timer starts when the raw pitch arrived, not the smoothed one", "[melody][tracker]")
+{
+    // An onset transient (a formant, MIDI 71) is usable for three frames, then
+    // the real pitch (47) arrives. The median smoother still reports 71 for
+    // one frame; the candidate's stability counts from the raw arrival.
+    NoteTrackerParams p;
+    p.attackWindowMs = 0.0f;
+    p.minStableMs = 10.0f; // 480 samples = 3.75 hops of 128 -> 4 hops (no rounding: hop unknown)
+
+    std::vector<std::pair<float, float>> frames { { 71.0f, 71.0f }, { 71.2f, 71.2f }, { 71.1f, 71.1f },
+                                                  { 71.1f, 47.0f } }; // smoothed lags one frame
+    for (int i = 0; i < 10; ++i)
+        frames.push_back ({ 47.0f, 47.0f });
+
+    NoteTracker tr;
+    tr.prepare (sr);
+    tr.setParams (p);
+    // Raw 47 first seen in frame 4: the note starts 4 hops later (frame 8),
+    // not 4 hops after the smoothed pitch reached 47 (frame 9).
+    CHECK (firstNoteOnFrame (tr, hop, frames) == 8);
+
+    // Without the raw pitch the tracker falls back to the smoothed one.
+    for (auto& f : frames)
+        f.second = 0.0f;
+    tr.reset();
+    CHECK (firstNoteOnFrame (tr, hop, frames) == 9);
+}
+
+TEST_CASE ("NoteTracker: the raw run never reaches back past the start of Pending", "[melody][tracker]")
+{
+    NoteTrackerParams p;
+    p.attackWindowMs = 0.0f;
+    NoteTracker tr;
+    tr.prepare (sr);
+    tr.setParams (p);
+
+    TrackerEvent ev[NoteTracker::maxEventsPerFrame];
+    std::int64_t t = 0;
+    // Quiet but usable frames at the right pitch (below the on-threshold: Idle).
+    for (int i = 0; i < 6; ++i)
+    {
+        auto f = usableFrame (t += hop, 60.0f, 60.0f);
+        f.levelDb = -60.0f;
+        REQUIRE (tr.process (f, ev) == 0);
+    }
+    // Loud: Pending starts now; the earlier quiet frames do not count.
+    int frame = 0;
+    for (; frame < 10; ++frame)
+        if (tr.process (usableFrame (t += hop, 60.0f, 60.0f), ev) > 0)
+            break;
+    CHECK (frame == 4);
+}
+
+TEST_CASE ("NoteTracker: frame-grid waits round to the nearest frame", "[melody][tracker]")
+{
+    NoteTrackerParams p;
+    p.attackWindowMs = 0.0f;
+    p.minStableMs = 10.0f;
+    const std::vector<std::pair<float, float>> frames (12, { 60.0f, 60.0f });
+
+    // 44.1 kHz, hop 88: 10 ms = 441 samples = 5.01 hops -> 5 hops (not 6).
+    NoteTracker a;
+    a.prepare (44100.0, 88);
+    a.setParams (p);
+    CHECK (firstNoteOnFrame (a, 88, frames) == 6);
+
+    // 48 kHz, hop 96: exactly 5 hops.
+    NoteTracker b;
+    b.prepare (48000.0, 96);
+    b.setParams (p);
+    CHECK (firstNoteOnFrame (b, 96, frames) == 6);
+
+    // Hop unknown: plain samples, 441 > 5 * 88 -> 6 hops.
+    NoteTracker c;
+    c.prepare (44100.0);
+    c.setParams (p);
+    CHECK (firstNoteOnFrame (c, 88, frames) == 7);
+}

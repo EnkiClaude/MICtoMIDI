@@ -16,6 +16,10 @@ namespace
     constexpr float kOnsetLookbackMs = 40.0f;
     constexpr float kOnsetRefractoryMs = 60.0f;
     constexpr float kSilentDb = -120.0f;
+    // Analysis hop at 48 kHz (scaled with the sample rate): 2 ms, so the
+    // stability and attack waits land on whole frames and a note-on is
+    // quantised to 2 ms (128 = 2.67 ms cost ~1 ms of note-on latency).
+    constexpr double kHopAt48k = 96.0;
 
     std::size_t idx (int i) noexcept { return static_cast<std::size_t> (i); }
 }
@@ -28,14 +32,14 @@ MelodyEngine::MelodyEngine()
 void MelodyEngine::prepare (double sampleRate, int maxBlockSize)
 {
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
-    hop = std::max (16, static_cast<int> (std::lround (128.0 * sr / 48000.0)));
+    hop = std::max (16, static_cast<int> (std::lround (kHopAt48k * sr / 48000.0)));
 
     pre.prepare (sr);
     follower.prepare (sr);
     follower.setTimes (kEnvAttackMs, kEnvReleaseMs);
     yin.prepare (sr, kLowestPitchHz);
     mpm.prepare (sr, kLowestPitchHz);
-    tracker.prepare (sr);
+    tracker.prepare (sr, hop);
     onsets.prepare (hop / sr);
 
     const int maxWindow = pitchWindowSize (sr, kLowestPitchHz);
@@ -231,7 +235,8 @@ void MelodyEngine::analyseFrame (int offsetInBlock, MidiEventBuffer& out) noexce
 
     if (usable)
     {
-        f.pitch = smoother.process (static_cast<float> (hzToMidi (est.hz)));
+        f.rawPitch = static_cast<float> (hzToMidi (est.hz));
+        f.pitch = smoother.process (f.rawPitch);
     }
     else
     {

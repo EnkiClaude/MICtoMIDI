@@ -72,7 +72,7 @@ struct MelodyParams
 /** Melody Mode: monophonic voice -> MIDI notes. Deterministic DSP only.
 
     Pipeline (per sample): Preprocessor (DC + high-pass) -> ring buffer and
-    envelope follower. Every `hopSize()` samples (128 at 48 kHz, scaled with
+    envelope follower. Every `hopSize()` samples (96 at 48 kHz, scaled with
     the sample rate, counted from reset) one analysis frame runs:
     YIN/MPM -> confidence gate -> PitchSmoother (median, cents domain) ->
     NoteTracker (uses ScaleSnap) ; level path: envelope dB + RetriggerDetector.
@@ -104,9 +104,10 @@ public:
         where wait is minStableMs (Free) or lockSettleMs (Lock; a scoop or
         unsteady start can take up to 60 ms longer),
         where detection is window/2 for YIN (it needs the tone in the oldest
-        half of the window) and window/4 for MPM (its normalised
-        autocorrelation is confident once ~2 periods of the tone are in the
-        window; notes near minHz take up to window/2). */
+        half of the window) and window/4 for MPM (an empirical fit: its
+        normalised autocorrelation is confident ~1-2 periods of the tone
+        after the onset, a few ms for a mid-range voice; notes near minHz
+        take ~2 of their periods with a soft attack, e.g. ~25 ms at 82 Hz). */
     int latencySamples() const noexcept override;
 
     /** Real-time safe. A note held across a transpose/channel change is
@@ -136,7 +137,7 @@ private:
 
     MelodyParams params;
     double sr = 48000.0;
-    int hop = 128;
+    int hop = 96;
     bool prepared = false;
 
     Preprocessor pre;

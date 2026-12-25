@@ -13,6 +13,7 @@ struct TrackerFrame
 {
     std::int64_t time = 0;     // absolute sample position of the decision
     float pitch = 0.0f;        // smoothed fractional MIDI pitch (ignored if !voiced)
+    float rawPitch = 0.0f;     // the same frame before smoothing (0 = not given: use pitch)
     float confidence = 0.0f;   // 0..1
     bool voiced = false;       // detector found a pitch (before the confidence test)
     float levelDb = -120.0f;   // envelope level, dBFS
@@ -96,7 +97,10 @@ public:
 
     static constexpr int maxEventsPerFrame = 2;
 
-    void prepare (double sampleRate) noexcept;
+    /** hopSamples: the spacing of the frame times (0 = unknown). When given,
+        the waits compared between frame times (minStableMs, attackWindowMs,
+        lockSettleMs) are rounded to the nearest whole number of frames. */
+    void prepare (double sampleRate, int hopSamples = 0) noexcept;
     void setParams (const NoteTrackerParams& p) noexcept;
     const NoteTrackerParams& getParams() const noexcept { return params; }
 
@@ -117,11 +121,17 @@ public:
 
 private:
     std::int64_t msToSamples (float ms) const noexcept;
+    std::int64_t msToFrameSamples (float ms) const noexcept;
     void updateDerived() noexcept;
     void startAttack (std::int64_t t) noexcept;
     float recentPeakDb (std::int64_t t) const noexcept;
     float peakSince (std::int64_t start) const noexcept;
     bool withinBand (float pitch, int centre) const noexcept;
+
+    /** Free mode: when the candidate becomes `c` at frame time t, the time
+        since which the raw (unsmoothed) pitch has been in c's band without a
+        break (at most back to the start of the current usable run). */
+    std::int64_t rawRunStart (int c, std::int64_t t) const noexcept;
 
     // Note lock helpers.
     void lockClear() noexcept { lockCount = 0; lockWrite = 0; }
@@ -133,6 +143,7 @@ private:
     NoteTrackerParams params;
     ScaleSnap snapper;
     double sr = 48000.0;
+    int hop = 0;
 
     std::int64_t minNoteSamples = 0, minStableSamples = 0, releaseSamples = 0, attackSamples = 0;
     std::int64_t onsetLatchSamples = 0;
@@ -145,6 +156,7 @@ private:
     int note = -1;               // active note
     int candidate = -1;          // pending note / legato change candidate
     std::int64_t candidateSince = 0;
+    std::int64_t pendingSince = 0;   // Free mode: when Pending began (the stability timer never starts earlier)
     std::int64_t noteOnTime = 0;
     std::int64_t releaseSince = -1;
 
@@ -166,6 +178,12 @@ private:
     int leapSide = 0;                 // +1 above, -1 below
     std::int64_t lockSettleSamples = 0, lockMaxWaitSamples = 0, lockLeapSamples = 0;
     float lockLeapSemis = 0.0f;
+
+    // Raw pitches of the current run of usable frames (Free mode stability).
+    static constexpr int rawHistory = 16;
+    std::array<float, rawHistory> rawPitches {};
+    std::array<std::int64_t, rawHistory> rawTimes {};
+    int rawWrite = 0, rawCount = 0;
 
     // Recent hop peaks for the velocity of legato changes.
     static constexpr int peakHistory = 64;
