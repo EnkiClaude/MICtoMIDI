@@ -233,6 +233,33 @@ TEST_CASE ("Note lock: a re-articulation starts a new note chosen afresh", "[mel
     CHECK (q.ons() == std::vector<int> { 60 });
 }
 
+TEST_CASE ("Note lock: a re-articulation after a vibrato note is chosen from the new pitch", "[melody][lock][vibrato]")
+{
+    // The vibrato tracker still holds the previous note's peaks and troughs
+    // when the re-attacked note is chosen: their centre must not choose it.
+    // (A semitone is inside the leap band, so a wrong note would be held;
+    // a whole tone would be fixed by a leap, as a spurious short note.)
+    for (const double step : { 1.0, 2.0, -2.0 })
+        for (const double vibHz : { 5.0, 6.0 })
+            for (const double phase : { 0.0, 0.25, 0.5, 0.75 })
+            {
+                Recorder r;
+                double ms = 0.0;
+                const auto vibrato = [&] { return static_cast<float> (60.0 + 0.5 * std::sin (2.0 * std::numbers::pi * (vibHz * ms / 1000.0 + phase))); };
+                for (int i = 0; i < static_cast<int> (800.0 / hopMs); ++i, ms += hopMs)
+                    r.frame (vibrato());
+                for (int i = 0; i < 3; ++i, ms += hopMs)
+                    r.frame (vibrato(), -20.0f);
+                const auto next = static_cast<float> (60.0 + step);
+                r.frame (next, -12.0f, true);
+                r.frames (100, next);
+                r.flush();
+                INFO ("step " << step << ", vibrato " << vibHz << " Hz, phase " << phase);
+                CHECK (r.invariants());
+                CHECK (r.ons() == std::vector<int> { 60, static_cast<int> (next) });
+            }
+}
+
 TEST_CASE ("Note lock: big-leap escape for wide legato intervals only", "[melody][lock]")
 {
     // A whole tone up, a fourth up, a semitone down: only jumps beyond 1.2
