@@ -13,6 +13,7 @@
 #include <m2m/melody/Stability.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 namespace
@@ -59,6 +60,17 @@ juce::Button* findButton (juce::Component& c, const juce::String& text)
         return b;
     for (auto* child : c.getChildren())
         if (auto* found = findButton (*child, text))
+            return found;
+    return nullptr;
+}
+
+/** A visible label whose text contains `text`. */
+juce::Label* findLabelContaining (juce::Component& c, const juce::String& text)
+{
+    if (auto* l = dynamic_cast<juce::Label*> (&c); l != nullptr && l->isVisible() && l->getText().contains (text))
+        return l;
+    for (auto* child : c.getChildren())
+        if (auto* found = findLabelContaining (*child, text))
             return found;
     return nullptr;
 }
@@ -303,6 +315,71 @@ int main (int argc, char** argv)
             param->setValueNotifyingHost (param->getDefaultValue());
         }
         setParam (p, m2m::params::id::melStability, m2m::kStabilityDefault);
+    }
+
+    // --- Listen for key: sing an A minor tune, see the suggestion, Apply -------
+    {
+        using namespace m2m::smoke;
+        using namespace m2m::params;
+        setParam (p, id::mode, 0.0f);
+        setParam (p, id::melScale, 5.0f); // Minor Pentatonic, root C: Apply keeps the type, moves the root
+        setParam (p, id::melRoot, 0.0f);
+        std::vector<float> tune;
+        for (int rep = 0; rep < 2; ++rep)
+            for (auto [midi, sec] : { std::pair { 57, 0.6 }, { 60, 0.3 }, { 64, 0.5 }, { 62, 0.25 }, { 60, 0.25 },
+                                      { 59, 0.25 }, { 57, 0.5 }, { 64, 0.4 }, { 65, 0.25 }, { 67, 0.25 }, { 69, 0.6 } })
+            {
+                harmonicTone (tune, sr, 440.0 * std::exp2 ((midi - 69) / 12.0), sec, 0.28f, 15.0);
+                silence (tune, sr, 0.05);
+            }
+        const auto sing = [&p, &tune] (juce::Component&)
+        {
+            // In ~0.2 s pieces (whole blocks: feed() pads a short last block
+            // with silence), with the editor's timer running in between.
+            const size_t piece = (size_t) blockSize * 37;
+            for (size_t pos = 0; pos < tune.size(); pos += piece)
+            {
+                feed (p, std::vector<float> (tune.begin() + (std::ptrdiff_t) pos,
+                                             tune.begin() + (std::ptrdiff_t) std::min (tune.size(), pos + piece)));
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+            }
+        };
+        const auto notesBefore = p.getNotesSent();
+        p.startKeyListening();
+        ok &= snapshot (p, {}, dir.getChildFile ("melody-key-listening.png"), w, h);
+        bool suggested = false, applied = false;
+        ok &= snapshot (p, {}, dir.getChildFile ("melody-key.png"), w, h, {}, [&] (juce::Component& ed)
+        {
+            sing (ed);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            auto* apply = findButton (ed, "Apply");
+            suggested = apply != nullptr && apply->isEnabled() && findLabelContaining (ed, "A minor") != nullptr;
+        });
+        p.startKeyListening();
+        ok &= snapshot (p, {}, dir.getChildFile ("melody-key-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight,
+                        {}, [&] (juce::Component& ed) { sing (ed); });
+        setParam (p, id::melBendOn, 1.0f);
+        p.startKeyListening();
+        ok &= snapshot (p, {}, dir.getChildFile ("melody-key-bend-min.png"), MicToMidiEditor::minWidth,
+                        MicToMidiEditor::minHeight, {}, [&] (juce::Component& ed)
+        {
+            sing (ed);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            if (auto* apply = findButton (ed, "Apply"))
+                apply->triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const auto raw = [&p] (const char* pid) { return p.getState().getRawParameterValue (pid)->load(); };
+            applied = juce::roundToInt (raw (id::melScale)) == 5 && juce::roundToInt (raw (id::melRoot)) == 9
+                      && ! p.isKeyListening();
+        });
+        std::cout << (suggested ? "PASS" : "FAIL") << " Listen for key suggests A minor\n";
+        std::cout << (applied ? "PASS" : "FAIL") << " Apply sets A (Minor Pentatonic kept) and stops listening\n";
+        std::cout << (p.getNotesSent() > notesBefore ? "PASS" : "FAIL") << " notes were sent while listening\n";
+        ok &= suggested && applied && p.getNotesSent() > notesBefore;
+        p.stopKeyListening();
+        setParam (p, id::melBendOn, 0.0f);
+        setParam (p, id::melScale, 0.0f);
+        setParam (p, id::melRoot, 0.0f);
     }
 
     // --- Beatbox: calibrate a few kicks, then a groove ------------------------

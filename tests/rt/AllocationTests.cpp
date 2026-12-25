@@ -12,6 +12,7 @@
 // nothing but engine code may run while counting.
 
 #include "m2m/beatbox/BeatboxEngine.h"
+#include "m2m/melody/KeyDetector.h"
 #include "m2m/melody/MelodyEngine.h"
 #include "m2m/melody/Stability.h"
 #include "m2m/params/PluginParams.h"
@@ -330,6 +331,43 @@ int main()
         });
         if (mp.changeHysteresisCents <= 0.0f || bp.mapping.channel != 10)
             ++failures;
+    }
+
+    // Key detection ("Listen for key") is fed on the audio thread after
+    // every engine block; the UI side estimates from a snapshot.
+    {
+        using namespace m2m;
+        const auto audio = test::makeScenario ("unsteady_melody_detached", 48000.0)->audio;
+        MelodyEngine e;
+        e.prepare (48000.0, 512);
+        MidiEventBuffer buf;
+        buf.reserve (256);
+        KeyDetector key;
+        KeyEstimate est;
+        Key fit, apply;
+        expectNoAllocation ("KeyDetector: addMelodyFrame per block + estimate + learn + fit + reset", [&]
+        {
+            for (std::size_t i = 0; i < audio.size(); i += 256)
+            {
+                buf.clear();
+                const auto n = static_cast<int> (std::min<std::size_t> (256, audio.size() - i));
+                e.process (audio.data() + i, n, buf);
+                key.addMelodyFrame (e.currentPitchMidi(), e.activeNote() >= 0, n / 48000.0);
+                key.addNote (e.activeNote(), n / 48000.0, 0.5f);
+            }
+            est = key.estimate();
+            KeyDetector copy;
+            copy.setHistogram (key.histogram());
+            est = copy.estimate();
+            fit = KeyDetector::fitScale (key.learnedPitchClasses(), key.histogram());
+            apply = KeyDetector::keyToApply (Scale::MinorPentatonic, est.key);
+            key.reset();
+        });
+        if (! est.valid || est.key.scale != Scale::Major || est.key.root != 0 || fit.scale == Scale::Off)
+        {
+            std::printf ("FAIL  KeyDetector: expected C major on unsteady_melody_detached\n");
+            ++failures;
+        }
     }
 
     // The counter itself must see an allocation.

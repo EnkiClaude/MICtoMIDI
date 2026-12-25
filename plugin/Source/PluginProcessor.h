@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <m2m/beatbox/BeatboxEngine.h>
+#include <m2m/melody/KeyDetector.h>
 #include <m2m/melody/MelodyEngine.h>
 
 #include "Parameters.h"
@@ -79,6 +80,19 @@ public:
     bool popTelemetry (m2m::TelemetryFrame& f) noexcept  { return frames.pop (f); }
     bool popHit (m2m::HitTelemetry& h) noexcept          { return hitFifo.pop (h); }
 
+    // --- Listen for key (message thread) --------------------------------------
+    /** Starts a new listening session: the audio thread clears the key
+        detector and from then on feeds it the sung pitch (Melody mode, while
+        a note sounds). Passive: notes and parameters are never changed. */
+    void startKeyListening() noexcept;
+    /** Stops feeding the detector (the last snapshot stays the suggestion). */
+    void stopKeyListening() noexcept   { keyListening.store (false, std::memory_order_release); }
+    bool isKeyListening() const noexcept { return keyListening.load (std::memory_order_acquire); }
+    /** The current listening session; snapshots of older sessions are stale. */
+    std::uint32_t getKeyGeneration() const noexcept { return keyGeneration.load (std::memory_order_acquire); }
+    /** Single consumer (the editor). */
+    bool popKeySnapshot (m2m::KeySnapshot& k) noexcept { return keyFifo.pop (k); }
+
     // --- Beatbox calibration (message thread) -------------------------------
     void beginCalibration (m2m::DrumClass c);
     void endCalibration();
@@ -116,6 +130,7 @@ private:
     void publishTelemetry (int numSamples, float chunkPeak) noexcept;
     void drainHits() noexcept;
     void handleTakeControl (juce::MidiBuffer& midi, int numSamples) noexcept;
+    void updateKeyDetector (int numSamples) noexcept;
 
     juce::AudioProcessorValueTreeState state;
     m2m::params::ParamCache paramCache;
@@ -140,6 +155,16 @@ private:
 
     m2m::SpscFifo<m2m::TelemetryFrame, 4096> frames;
     m2m::SpscFifo<m2m::HitTelemetry, 256> hitFifo;
+
+    // Listen for key (audio thread state; control via the atomics).
+    m2m::KeyDetector keyDetector;
+    std::uint32_t keyGenerationSeen = 0;
+    int keySnapshotInterval = 4800;   // ~10 snapshots per second
+    int samplesSinceKeySnapshot = 0;
+    double audioSampleRate = 48000.0;
+    std::atomic<bool> keyListening { false };
+    std::atomic<std::uint32_t> keyGeneration { 0 };
+    m2m::SpscFifo<m2m::KeySnapshot, 16> keyFifo;
 
     std::atomic<float> inputPeakDb { -120.0f };
     std::atomic<float> melodyHz { 0.0f }, melodyPitch { 0.0f }, melodyConfidence { 0.0f };
