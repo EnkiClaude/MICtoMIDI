@@ -344,6 +344,35 @@ namespace
                                  (*truth)[i].midiNote, (*truth)[i].onsetSec, toleranceMs);
     }
 
+    /** Pitch-bend message counts (melody with bend=on): total, mean per
+        second and the most in any 1 s window. */
+    struct PitchBendStats
+    {
+        int count = 0;
+        double perSecond = 0.0;
+        int peakPerSecond = 0;
+    };
+
+    PitchBendStats pitchBendStats (const std::vector<TimedEvent>& events, double sampleRate, double durationSec)
+    {
+        std::vector<std::int64_t> pos;
+        for (const auto& e : events)
+            if (e.event.type == m2m::MidiEvent::Type::PitchBend)
+                pos.push_back (e.samplePos);
+        PitchBendStats st;
+        st.count = static_cast<int> (pos.size());
+        st.perSecond = durationSec > 0.0 ? static_cast<double> (pos.size()) / durationSec : 0.0;
+        const auto window = static_cast<std::int64_t> (std::llround (sampleRate));
+        std::size_t lo = 0;
+        for (std::size_t hi = 0; hi < pos.size(); ++hi)
+        {
+            while (pos[hi] - pos[lo] >= window)
+                ++lo;
+            st.peakPerSecond = std::max (st.peakPerSecond, static_cast<int> (hi - lo + 1));
+        }
+        return st;
+    }
+
     std::string fmtMs (double v)
     {
         if (! std::isfinite (v))
@@ -708,6 +737,10 @@ namespace
                          m.f1, mo.f1, fmtMs (m.meanAbsOnsetErrorMs).c_str(), fmtMs (m.meanSignedOnsetErrorMs).c_str(),
                          m.falseTriggersPerMinute, m.octaveErrors, m.wrongPitch, 100.0 * r.realtimeFactor);
             sumRt += r.realtimeFactor;
+            const auto bendStats = pitchBendStats (r.events, sc->sampleRate, sc->durationSec());
+            if (bendStats.count > 0)
+                std::printf ("  pitch bends: %d (%.0f/s mean, %d in the busiest second)\n", bendStats.count,
+                             bendStats.perSecond, bendStats.peakPerSecond);
             if (c.dumpHits)
                 printHits (hitLog, sc->sampleRate, &sc->notes, c.toleranceMs);
             printGlideCheck (m);
@@ -721,6 +754,14 @@ namespace
             s["metrics"] = metricsToJson (m);
             s["onsetOnly"] = onsetOnlyJson (mo);
             s["run"] = runInfoToJson (r);
+            if (bendStats.count > 0)
+            {
+                Json bj = Json::object();
+                bj["count"] = bendStats.count;
+                bj["perSecond"] = bendStats.perSecond;
+                bj["peakPerSecond"] = bendStats.peakPerSecond;
+                s["pitchBends"] = std::move (bj);
+            }
             scenariosJson.push (std::move (s));
 
             newBaseline.scenarios[name] = makeBaselineEntry (m, newBaseline.tolerance);

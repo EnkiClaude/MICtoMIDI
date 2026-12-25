@@ -208,6 +208,14 @@ int main (int argc, char** argv)
         setParam (p, m2m::params::id::melStability, 0.8f);
         ok &= snapshot (p, s, dir.getChildFile ("melody-lock.png"), w, h);
         ok &= snapshot (p, s, dir.getChildFile ("melody-lock-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
+        setParam (p, m2m::params::id::melBendOn, 1.0f);
+        setParam (p, m2m::params::id::melBendRange, 12.0f);
+        ok &= snapshot (p, s, dir.getChildFile ("melody-bend.png"), w, h);
+        ok &= snapshot (p, s, dir.getChildFile ("melody-bend-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
+        ok &= snapshot (p, s, dir.getChildFile ("melody-bend-advanced-min.png"), MicToMidiEditor::minWidth,
+                        MicToMidiEditor::minHeight, "Advanced");
+        setParam (p, m2m::params::id::melBendOn, 0.0f);
+        setParam (p, m2m::params::id::melBendRange, 2.0f);
         setParam (p, m2m::params::id::melManual, 1.0f);
         ok &= snapshot (p, s, dir.getChildFile ("melody-manual-advanced.png"), w, h, "Advanced");
         setParam (p, m2m::params::id::melManual, 0.0f);

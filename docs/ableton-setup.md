@@ -128,6 +128,40 @@ say "Set by Stability" and show the values Stability is using. If you
 prefer to set them yourself, switch on **Manual** in Advanced: they show
 your own values again and Stability is ignored.
 
+## Pitch bend: let the synth follow your slides and vibrato
+
+Notes are steady on purpose. If you want the synth to follow the finer
+movement of your voice too (slides, vibrato, a fall at the end), switch on
+**Pitch bend** (Melody page, *Scale & bend*). MICtoMIDI then also sends
+pitch-bend messages on the melody channel: the note stays the same, the
+bend carries the difference between what you sing and that note.
+
+1. **Match the bend range.** Set **Bend range** to the same number of
+   semitones as your synth's pitch-bend range (many synths default to 2;
+   in Ableton's Wavetable/Operator/Analog/Drift it is in the synth's pitch
+   or global section). If they differ, bends come out too wide or too
+   narrow. A range of 2 gives the finest steps; raise both if you slide
+   further than a whole tone (anything beyond the range is clipped).
+2. **Try it with Note lock.** This is where it shines: Note lock holds one
+   note per syllable and the bend follows everything you do while you hold
+   it, so a slide or a wide vibrato sounds like your voice instead of
+   jumping between notes. With *Follow pitch* the bend still works, but a
+   bigger move changes the note (and the bend restarts from that note).
+3. **Dead zone** (in **Advanced**, default 15 cents): wobble smaller than
+   this is not bent, so held notes stay in tune. Lower it for more
+   expression, raise it if steady notes sound wobbly. Above twice the dead
+   zone the bend follows your pitch exactly.
+
+Details: every note starts in tune (a centre bend is sent right before
+each note); after a note ends the bend is held for a quarter second, so
+the synth's release keeps its pitch, then it returns to centre. Stopping,
+bypassing or switching mode also recentres. Bend messages are thinned to
+at most 250 per second (typically ~190/s during vibrato, almost none on a
+steady note), which any synth or MIDI cable handles. Pitch bend is off by
+default and changes nothing about which notes are played. With Scale set,
+the bend is relative to the snapped note, so it brings back the exact sung
+pitch (use a larger dead zone if you want the scale to "win").
+
 ## Beatbox mode in 30 seconds
 
 - Each sound has a lane (Kick, Snare, Clap, Closed Hat, Open Hat). Lanes flash

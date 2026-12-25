@@ -7,6 +7,9 @@
 //   - reported latency is > 0 and follows the mode
 //   - Note lock: a 220 Hz tone wandering +-80 cents gives exactly one A3
 //     (Follow pitch gives several notes on the same tone)
+//   - Pitch bend (Note lock + bend on): the same tone gives one A3 plus
+//     pitch-bend messages that move both ways and return to centre, with a
+//     centre bend right before the NoteOn
 //   - state save/restore round-trips the mode and a few parameters,
 //     including Melody Follow / Stability / Manual Tracking
 // All signals are synthetic and deterministic.
@@ -50,6 +53,7 @@ struct Host
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     juce::int64 pos = 0;
+    std::vector<std::pair<juce::int64, int>> bends; // pitch-wheel messages of the last run()
 
     explicit Host (juce::AudioPluginInstance& p) : plugin (p)
     {
@@ -86,6 +90,7 @@ struct Host
                            const std::function<void (juce::int64 offset, const std::vector<Note>&)>& beforeBlock = {})
     {
         std::vector<Note> notes;
+        bends.clear();
         for (size_t start = 0; start < signal.size(); start += blockSize)
         {
             if (beforeBlock)
@@ -106,6 +111,8 @@ struct Host
                     notes.push_back ({ true, m.getNoteNumber(), m.getChannel(), pos + meta.samplePosition });
                 else if (m.isNoteOff())
                     notes.push_back ({ false, m.getNoteNumber(), m.getChannel(), pos + meta.samplePosition });
+                else if (m.isPitchWheel())
+                    bends.push_back ({ pos + meta.samplePosition, m.getPitchWheelValue() });
             }
             pos += blockSize;
         }
@@ -251,6 +258,36 @@ int main (int argc, char** argv)
         const auto lockNotes = host.run (s, sidechain);
         check (isSequence (lockNotes, { 57 }, 1), "Note lock: 220 Hz wandering +-80 ct -> exactly one A3 (got "
                                                       + describe (lockNotes) + ")");
+        check (host.bends.empty(), "pitch bend off (default): no pitch-wheel messages");
+
+        // Same tone with pitch bend on (range 2): the note holds, the bend follows.
+        host.set ("Melody Pitch Bend", 1.0f);
+        host.silence (0.1);
+        const auto bendNotes = host.run (s, sidechain);
+        const auto& b = host.bends;
+        int lo = 8192, hi = 8192;
+        for (const auto& [p, v] : b)
+        {
+            lo = juce::jmin (lo, v);
+            hi = juce::jmax (hi, v);
+        }
+        const bool centredBeforeOn = ! bendNotes.empty() && ! b.empty() && b.front().second == 8192
+                                     && b.front().first == bendNotes.front().pos;
+        check (isSequence (bendNotes, { 57 }, 1), "Pitch bend + Note lock: still exactly one A3 (got "
+                                                      + describe (bendNotes) + ")");
+        check (centredBeforeOn, "Pitch bend: a centre bend at the NoteOn's sample, before it");
+        // +-80 ct at range 2 = +-3277 around 8192.
+        check (hi > 8192 + 2500 && lo < 8192 - 2500,
+               "Pitch bend: moves both ways (" + juce::String (lo) + " .. " + juce::String (hi) + ", "
+                   + juce::String ((int) b.size()) + " messages in "
+                   + juce::String ((double) s.size() / sampleRate, 1) + " s)");
+        check (! b.empty() && b.back().second == 8192,
+               "Pitch bend: ends at centre (last bend " + (b.empty() ? juce::String ("none") : juce::String (b.back().second))
+                   + (b.empty() || bendNotes.empty() ? juce::String()
+                                                     : ", " + juce::String ((double) (b.back().first - bendNotes.back().pos) / sampleRate * 1000.0, 0)
+                                                           + " ms after the NoteOff") + ")");
+        check ((double) b.size() / ((double) s.size() / sampleRate) <= 250.0, "Pitch bend: <= 250 messages/s");
+        host.set ("Melody Pitch Bend", 0.0f);
         host.set ("Melody Follow", 0.0f);
         host.silence (0.1);
     }

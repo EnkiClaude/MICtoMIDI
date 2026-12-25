@@ -439,9 +439,9 @@ bool TakeRecorder::writeFiles (juce::String& error)
         const double ticksPerSample = midiPpq * midiBpm / 60.0 / sampleRate;
         for (const auto& m : midi)
         {
-            auto msg = m.e.type == MidiEvent::Type::NoteOn
-                           ? juce::MidiMessage::noteOn (m.e.channel, m.e.note, (juce::uint8) m.e.velocity)
-                           : juce::MidiMessage::noteOff (m.e.channel, m.e.note, (juce::uint8) m.e.velocity);
+            auto msg = m.e.type == MidiEvent::Type::NoteOn  ? juce::MidiMessage::noteOn (m.e.channel, m.e.note, (juce::uint8) m.e.velocity)
+                     : m.e.type == MidiEvent::Type::NoteOff ? juce::MidiMessage::noteOff (m.e.channel, m.e.note, (juce::uint8) m.e.velocity)
+                                                            : juce::MidiMessage::pitchWheel (m.e.channel, m.e.bend);
             msg.setTimeStamp ((double) std::llround ((double) m.pos * ticksPerSample));
             seq.addEvent (msg);
         }
@@ -459,10 +459,15 @@ bool TakeRecorder::writeFiles (juce::String& error)
 
     // --- detected_events.csv (exact sample positions) ------------------------
     {
+        // Pitch bend rows: type "bend", note 0, the 14-bit value (8192 =
+        // centre) in the last column.
         juce::String csv ("sample,type,channel,note,velocity\n");
         for (const auto& m : midi)
-            csv << juce::String (m.pos) << (m.e.type == MidiEvent::Type::NoteOn ? ",on," : ",off,")
-                << (int) m.e.channel << "," << (int) m.e.note << "," << (int) m.e.velocity << "\n";
+        {
+            const bool bend = m.e.type == MidiEvent::Type::PitchBend;
+            csv << juce::String (m.pos) << (bend ? ",bend," : m.e.type == MidiEvent::Type::NoteOn ? ",on," : ",off,")
+                << (int) m.e.channel << "," << (int) m.e.note << "," << (bend ? (int) m.e.bend : (int) m.e.velocity) << "\n";
+        }
         if (! folder.getChildFile ("detected_events.csv").replaceWithText (csv, false, false, "\n"))
         {
             error = "Cannot write detected_events.csv";

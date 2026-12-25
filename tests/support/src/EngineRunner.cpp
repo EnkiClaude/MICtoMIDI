@@ -23,6 +23,8 @@ std::vector<DetectedNote> pairNotes (const std::vector<TimedEvent>& events, doub
 
     for (const auto& te : events)
     {
+        if (! te.event.isNote())
+            continue; // pitch bend: not part of a note
         const int ch = te.event.channel;
         const int note = te.event.note;
         auto& stack = open[{ ch, note }];

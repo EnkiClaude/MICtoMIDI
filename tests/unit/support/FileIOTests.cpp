@@ -179,7 +179,11 @@ TEST_CASE ("support/MidiFile: round trip of timed events")
 {
     constexpr double sr = 48000.0;
     std::vector<TimedEvent> ev {
+        { 12000, MidiEvent::pitchBend (1, 8192, 0) },
         { 12000, { MidiEvent::Type::NoteOn, 1, 60, 100, 0 } },
+        { 13000, MidiEvent::pitchBend (1, 16383, 0) },
+        { 14000, MidiEvent::pitchBend (1, 0, 0) },
+        { 15000, MidiEvent::pitchBend (1, 9000, 0) },
         { 24000, { MidiEvent::Type::NoteOff, 1, 60, 0, 0 } },
         { 24000, { MidiEvent::Type::NoteOn, 10, 36, 127, 0 } },
         { 24480, { MidiEvent::Type::NoteOff, 10, 36, 0, 0 } },
@@ -206,9 +210,10 @@ TEST_CASE ("support/MidiFile: round trip of timed events")
         REQUIRE (c.events[i].event.channel == ev[i].event.channel);
         REQUIRE (c.events[i].event.note == ev[i].event.note);
         REQUIRE (c.events[i].event.velocity == ev[i].event.velocity);
+        REQUIRE (c.events[i].event.bend == ev[i].event.bend);
     }
 
-    const auto notes = notesFromMidiFile (c);
+    const auto notes = notesFromMidiFile (c); // pitch bends are not notes
     REQUIRE (notes.size() == 3);
     REQUIRE (notes[0].midiNote == 60);
     REQUIRE_THAT (notes[0].onsetSec, WithinAbs (0.25, tick));
