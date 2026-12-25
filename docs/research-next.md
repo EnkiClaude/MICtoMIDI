@@ -201,6 +201,19 @@ take (the existing calibration flow is fine).
 
 ## 3. Fix: wide fast vibrato in Note lock
 
+> **Status: done** (`VibratoTracker`, NoteTracker Lock rules; see
+> docs/m2m-cli.md "Note lock"). The mechanism below was confirmed by the
+> new scenarios: the note is chosen at a peak or trough, then flips between
+> the two neighbours (`wide_vibrato`, Lock: 428 false triggers/min,
+> F1 0.02 before; 0/min after, one note per tone; `wide_vibrato_legato`
+> F1 0.04 → 1.0). One part of the plan did not hold: at the onset a vibrato
+> peak cannot be told from the end of a scoop until the pitch turns back
+> (10-20 ms later), so "stop accepting a flat window at an extremum" would
+> delay every scooped note. With vibrato at full depth from the first frame
+> the note can therefore still be the neighbour (`wide_vibrato` F1 0.11,
+> known limitation); vibrato that builds up after the onset gets the centre
+> note (`wide_vibrato_buildup` F1 1.0, as before).
+
 ### Likely mechanism (from reading `core/src/melody/NoteTracker.cpp`; not yet confirmed by a run)
 
 1. **The settle rule picks a vibrato extremum.** The note-on waits until the
