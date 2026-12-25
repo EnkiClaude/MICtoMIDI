@@ -360,6 +360,28 @@ TEST_CASE ("PitchBend: recentring after flush, reset and disabling", "[melody][b
         CHECK (n == 1);
     }
 
+    SECTION ("a NoteOff keeps the bend for 250 ms, then recentres")
+    {
+        Synth s (sr);
+        s.setHarmonics ({ 1.0, 0.5, 0.3 });
+        s.silence (0.1);
+        s.tone (0.4, 220.0 * std::exp2 (45.0 / 1200.0), -12.0f);
+        s.silence (0.6);
+        const auto ev = run (s.buffer(), bendParams(), 256);
+        REQUIRE (noteOns (ev).size() == 1);
+        std::int64_t offAt = -1;
+        for (const auto& e : ev)
+            if (e.type == MidiEvent::Type::NoteOff)
+                offAt = e.time;
+        REQUIRE (offAt > 0);
+        const auto b = bends (ev);
+        REQUIRE (b.size() >= 3);
+        CHECK (std::abs (b[b.size() - 2].bend - centre) > 500); // bent at the NoteOff ...
+        CHECK (b[b.size() - 2].time <= offAt);
+        CHECK (b.back().bend == centre);              // ... recentred 250 ms later
+        CHECK (std::abs (static_cast<double> (b.back().time - offAt) / sr - 0.25) < 0.005);
+    }
+
     SECTION ("a NoteOff keeps the bend; the next NoteOn recentres first")
     {
         Synth s (sr);

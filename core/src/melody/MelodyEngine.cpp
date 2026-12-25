@@ -27,6 +27,9 @@ namespace
     // at the 2 ms hop). Without it a 6 Hz +/-50 ct vibrato sends ~335 bends/s
     // (nearly every hop); with it <= 250/s, still ~40 updates per cycle.
     constexpr double kBendMinIntervalMs = 4.0;
+    // After a NoteOff the bend is held this long (the synth's release tail
+    // keeps its pitch instead of jumping), then recentred if no note started.
+    constexpr double kBendRecentreMs = 250.0;
 
     std::size_t idx (int i) noexcept { return static_cast<std::size_t> (i); }
 }
@@ -111,6 +114,7 @@ void MelodyEngine::applyParams() noexcept
     if (oldMedian != smoother.getMedianLength())
         smoother.reset();
     smoother.setOnePoleCoefficient (PitchSmoother::coefficientFor (params.smoothingMs, sr / hop));
+    bendRecentreHops = std::max (1, static_cast<int> (std::lround (kBendRecentreMs * 0.001 * sr / hop)));
     bendIntervalHops = std::max (1, static_cast<int> (std::lround (kBendMinIntervalMs * 0.001 * sr / hop)));
     bendCoeff = PitchSmoother::coefficientFor (std::clamp (params.pitchBendSmoothingMs, 0.0f, 200.0f), sr / hop);
 
@@ -198,6 +202,7 @@ bool MelodyEngine::sendBendCentre (int offset, MidiEventBuffer& out) noexcept
     bendKnown = true;
     bendCentrePending = false;
     bendHopsSinceSend = 0;
+    bendIdleHops = 0;
     return true;
 }
 
@@ -212,8 +217,16 @@ void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEv
     }
     if (bendHopsSinceSend < bendIntervalHops)
         ++bendHopsSinceSend;
-    if (sentNote < 0 || sentBaseNote < 0 || ! usable)
-        return; // no note, or unvoiced: hold the last bend
+    if (sentNote < 0 || sentBaseNote < 0)
+    {
+        // No note: hold the bend through the release tail, then recentre.
+        if (bendKnown && lastBend != MidiEvent::bendCentre && ++bendIdleHops >= bendRecentreHops)
+            sendBendCentre (offset, out);
+        return;
+    }
+    bendIdleHops = 0;
+    if (! usable)
+        return; // unvoiced: hold the last bend
 
     const float dev = pitch - static_cast<float> (sentBaseNote);
     if (! bendSmoothInit)
@@ -408,8 +421,9 @@ void MelodyEngine::flush (MidiEventBuffer& out, int sampleOffset) noexcept
         emit (off, sampleOffset, out);
     }
     // Leave the receiver in tune (stop, bypass, mode switch).
-    if (pendingOffNote < 0 && (bendCentrePending || (bendKnown && lastBend != MidiEvent::bendCentre)))
-        sendBendCentre (sampleOffset, out);
+    if (bendCentrePending || (bendKnown && lastBend != MidiEvent::bendCentre))
+        if (pendingOffNote >= 0 || ! sendBendCentre (sampleOffset, out))
+            bendCentrePending = true; // no room: after the NoteOff, next process()/flush()
     bendSmoothInit = false;
     smoother.reset();
 }

@@ -110,11 +110,12 @@ struct MelodyParams
     +/-50 ct vibrato gives ~250 messages/s, a steady note almost none. Unvoiced frames hold the
     last bend. A centre bend is sent right before a NoteOn (same offset)
     whenever the last bend sent was not centre or the receiver's state is
-    unknown (first note after reset/prepare). A NoteOff keeps the bend (the
-    synth's release tail keeps its pitch); the next NoteOn recentres first.
+    unknown (first note after reset/prepare). A NoteOff keeps the bend for
+    250 ms (the synth's release tail keeps its pitch instead of jumping),
+    then a centre is sent if no note started; a NoteOn recentres first anyway.
     flush() recentres after its NoteOff; reset()/prepare() recentre at the
     start of the next process()/flush(); disabling bend while bent sends a
-    centre at the next hop. Nothing is ever sent while bend is disabled. */
+    centre at the next hop. With bend never enabled nothing is ever sent. */
 class MelodyEngine final : public IEngine
 {
 public:
@@ -211,6 +212,8 @@ private:
     float bendCoeff = 0.0f;       // one-pole coefficient per hop
     int bendIntervalHops = 2;     // minimum hops between two bends
     int bendHopsSinceSend = 0;    // hops since the last bend (saturates at bendIntervalHops)
+    int bendRecentreHops = 125;   // no note for this long -> recentre
+    int bendIdleHops = 0;         // hops without a note while bent
 
     float telemetryHz = 0.0f, telemetryMidi = 0.0f, telemetryConfidence = 0.0f;
     float telemetryLevelDb = -120.0f;

@@ -87,7 +87,8 @@ struct HostEvent
 {
     juce::int64 pos;
     bool on;
-    int channel, note, velocity;
+    int channel, note, velocity; // pitch bend: note 0, velocity = the 14-bit value
+    bool bend = false;
 };
 
 struct Host
@@ -132,6 +133,8 @@ struct Host
                 if (m.isNoteOnOrOff())
                     events.push_back ({ pos + meta.samplePosition, m.isNoteOn(), m.getChannel(), m.getNoteNumber(),
                                         (int) m.getVelocity() });
+                else if (m.isPitchWheel())
+                    events.push_back ({ pos + meta.samplePosition, false, m.getChannel(), 0, m.getPitchWheelValue(), true });
             }
             if (! bypassed)
                 pos += n;
@@ -242,6 +245,8 @@ juce::File recordTake (MicToMidiProcessor& p, Host& host, const juce::String& la
     for (size_t i = 0; i < eventsBefore; ++i)
     {
         const auto& e = host.events[i];
+        if (e.bend)
+            continue;
         if (e.on)
             heldAtStart.insert (e.note);
         else
@@ -252,11 +257,11 @@ juce::File recordTake (MicToMidiProcessor& p, Host& host, const juce::String& la
     for (size_t i = eventsBefore; i < host.events.size(); ++i)
     {
         const auto& e = host.events[i];
-        if (e.pos == takeStart && ! e.on && heldAtStart.erase (e.note) > 0)
+        if (e.pos == takeStart && ! e.on && ! e.bend && heldAtStart.erase (e.note) > 0)
             continue;
         if (e.pos >= takeEnd)
             continue;
-        expected << juce::String (e.pos - takeStart) << (e.on ? ",on," : ",off,") << e.channel << "," << e.note << ","
+        expected << juce::String (e.pos - takeStart) << (e.bend ? ",bend," : e.on ? ",on," : ",off,") << e.channel << "," << e.note << ","
                  << e.velocity << "\n";
         ++expectedCount;
     }
@@ -273,8 +278,9 @@ juce::File recordTake (MicToMidiProcessor& p, Host& host, const juce::String& la
     if (midOk)
         for (int t = 0; t < mf.getNumTracks(); ++t)
             for (const auto* ev : *mf.getTrack (t))
-                midNotes += ev->message.isNoteOnOrOff() ? 1 : 0;
-    check (midOk && midNotes == expectedCount, "detected.mid has the same " + juce::String (expectedCount) + " note events");
+                midNotes += ev->message.isNoteOnOrOff() || ev->message.isPitchWheel() ? 1 : 0;
+    check (midOk && midNotes == expectedCount, "detected.mid has the same " + juce::String (expectedCount)
+                                                   + " note / pitch-bend events");
 
     // --- take.json -----------------------------------------------------------
     const auto json = juce::JSON::parse (folder.getChildFile ("take.json"));
@@ -394,6 +400,39 @@ int main (int argc, char** argv)
         folder.moveFileTo (dir.getChildFile ("melody"));
         setParam (p, m2m::params::id::melTranspose, 0.0f);
         setParam (p, m2m::params::id::melStability, m2m::kStabilityDefault);
+    }
+
+    // --- pitch-bend take: Note lock + bend, a range change mid-take and a
+    //     bypassed stretch (flush recentres) ---------------------------------
+    {
+        using namespace m2m::smoke;
+        setParam (p, m2m::params::id::melFollow, 1.0f);
+        setParam (p, m2m::params::id::melBendOn, 1.0f);
+        const auto folder = recordTake (p, host, "Pitch-bend take", [&p] (Host& h)
+        {
+            std::vector<float> a, b, c;
+            silence (a, sr, 0.1);
+            wanderingTone (a, sr, 220.0, 0.8, 80.0);
+            silence (a, sr, 0.1);
+            harmonicTone (a, sr, 293.66, 0.5, 0.25f, 40.0);
+            h.feed (a);
+            setParam (p, m2m::params::id::melBendRange, 12.0f); // mid-take change
+            harmonicTone (b, sr, 293.66, 0.3, 0.25f, 40.0);
+            h.feed (b);
+            h.feed (std::vector<float> (2048, 0.0f), true); // bypassed: NoteOff + centre
+            wanderingTone (c, sr, 246.94, 0.6, 60.0);
+            silence (c, sr, 0.4);
+            h.feed (c);
+        }, false);
+        const auto csv = folder.getChildFile ("detected_events.csv").loadFileAsString();
+        int bendRows = 0;
+        for (const auto& line : juce::StringArray::fromLines (csv))
+            bendRows += line.contains (",bend,") ? 1 : 0;
+        check (bendRows > 20, "pitch-bend take: detected_events.csv has bend rows (" + juce::String (bendRows) + ")");
+        folder.moveFileTo (dir.getChildFile ("bend"));
+        setParam (p, m2m::params::id::melBendRange, 2.0f);
+        setParam (p, m2m::params::id::melBendOn, 0.0f);
+        setParam (p, m2m::params::id::melFollow, 0.0f);
     }
 
     // --- beatbox take with a calibration ----------------------------------
