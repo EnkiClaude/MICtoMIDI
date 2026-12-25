@@ -31,6 +31,23 @@ namespace
     // keeps its pitch instead of jumping), then recentred if no note started.
     constexpr double kBendRecentreMs = 250.0;
 
+    // Vibrato amount (see MelodyEngine.h): the vibrato centre is smoothed by
+    // a one-pole of this time constant; the split fades in / out over these.
+    constexpr float kVibCentreMs = 40.0f;
+    constexpr double kVibFadeInMs = 60.0, kVibFadeOutMs = 25.0;
+    // Vibrato band around the centre: this x extent + margin (semitones).
+    // Peaks of growing or uneven vibrato exceed the mean extent a little.
+    constexpr float kVibBandScale = 1.5f, kVibBandMargin = 0.2f;
+    // Hold mode: centre estimate without vibrato, thresholds and timing.
+    constexpr float kHoldSlowMs = 60.0f;        // a 6 Hz +-50 ct vibrato leaves +-20 ct
+    constexpr float kHoldEngageSemis = 0.5f;    // at least; or 2 x dead zone
+    // Release: below this (or the dead zone) for kHoldReleaseMs. Above the
+    // vibrato left in the 60 ms estimate (+-20 ct) so a glide back to the
+    // note recentres before the vibrato is found again.
+    constexpr float kHoldReleaseSemis = 0.25f;
+    constexpr double kHoldEngageMs = 50.0, kHoldReleaseMs = 100.0;
+    constexpr double kHoldFadeInMs = 30.0, kHoldFadeOutMs = 60.0;
+
     std::size_t idx (int i) noexcept { return static_cast<std::size_t> (i); }
 }
 
@@ -51,6 +68,7 @@ void MelodyEngine::prepare (double sampleRate, int maxBlockSize)
     mpm.prepare (sr, kLowestPitchHz);
     tracker.prepare (sr, hop);
     onsets.prepare (hop / sr);
+    bendVib.prepare (sr);
 
     const int maxWindow = pitchWindowSize (sr, kLowestPitchHz);
     const int ringSize = nextPowerOfTwo (maxWindow + hop);
@@ -90,6 +108,8 @@ void MelodyEngine::reset() noexcept
         bendCentrePending = true;
     bendSmoothInit = false;
     bendHopsSinceSend = bendIntervalHops;
+    bendVib.reset();
+    resetBendShape();
     telemetryHz = telemetryMidi = telemetryConfidence = 0.0f;
     telemetryLevelDb = kSilentDb;
 }
@@ -117,6 +137,19 @@ void MelodyEngine::applyParams() noexcept
     bendRecentreHops = std::max (1, static_cast<int> (std::lround (kBendRecentreMs * 0.001 * sr / hop)));
     bendIntervalHops = std::max (1, static_cast<int> (std::lround (kBendMinIntervalMs * 0.001 * sr / hop)));
     bendCoeff = PitchSmoother::coefficientFor (std::clamp (params.pitchBendSmoothingMs, 0.0f, 200.0f), sr / hop);
+    {
+        const double hopMs = 1000.0 * hop / sr;
+        const auto perHop = [hopMs] (double ms) { return static_cast<float> (std::min (1.0, hopMs / ms)); };
+        const auto hops = [hopMs] (double ms) { return std::max (1, static_cast<int> (std::lround (ms / hopMs))); };
+        vibCentreCoeff = PitchSmoother::coefficientFor (kVibCentreMs, sr / hop);
+        vibFadeIn = perHop (kVibFadeInMs);
+        vibFadeOut = perHop (kVibFadeOutMs);
+        holdSlowCoeff = PitchSmoother::coefficientFor (kHoldSlowMs, sr / hop);
+        holdGainIn = perHop (kHoldFadeInMs);
+        holdGainOut = perHop (kHoldFadeOutMs);
+        holdEngageHops = hops (kHoldEngageMs);
+        holdReleaseHops = hops (kHoldReleaseMs);
+    }
 
     NoteTrackerParams tp;
     tp.confidenceThreshold   = params.confidenceThreshold;
@@ -206,7 +239,81 @@ bool MelodyEngine::sendBendCentre (int offset, MidiEventBuffer& out) noexcept
     return true;
 }
 
-void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEventBuffer& out) noexcept
+void MelodyEngine::resetBendShape() noexcept
+{
+    vibWeight = 0.0f;
+    vibBreakTime = -1;
+    holdInit = false;
+    holdEngaged = false;
+    holdCount = 0;
+    holdGain = 0.0f;
+}
+
+float MelodyEngine::shapeBendDeviation (float pitch, std::int64_t t) noexcept
+{
+    const float note = static_cast<float> (sentBaseNote);
+
+    // Vibrato split: centre + vibrato part, the part inside the band scaled.
+    if (bendVib.present (t) && bendVib.newestTime() > vibBreakTime)
+    {
+        const float c = bendVib.centre();
+        vibCentre = vibWeight > 0.0f ? c + vibCentreCoeff * (vibCentre - c) : c;
+        vibBand = kVibBandScale * bendVib.extent() + kVibBandMargin;
+        vibWeight = std::min (1.0f, vibWeight + vibFadeIn);
+    }
+    else
+    {
+        vibWeight = std::max (0.0f, vibWeight - vibFadeOut);
+    }
+    float r = 0.0f;
+    if (vibWeight > 0.0f)
+    {
+        r = std::clamp (pitch - vibCentre, -vibBand, vibBand);
+        if (std::abs (pitch - vibCentre) > vibBand)
+            vibBreakTime = t; // moved away (a glide): no split until vibrato is found again
+    }
+    const float amount = std::isfinite (params.pitchBendVibrato) ? std::clamp (params.pitchBendVibrato, 0.0f, 1.0f) : 1.0f;
+    const float shaped = pitch - vibWeight * (1.0f - amount) * r - note;
+
+    // Hold: engage on a centre deviation that stays beyond the threshold.
+    const float dev = pitch - note;
+    if (! holdInit)
+    {
+        // The note was chosen as the one nearest the pitch: start from "in
+        // tune" (the first frame may be a vibrato peak).
+        holdSlow = 0.0f;
+        holdInit = true;
+    }
+    else
+    {
+        holdSlow = dev + holdSlowCoeff * (holdSlow - dev);
+    }
+    const float centreDev = vibWeight * (vibCentre - note) + (1.0f - vibWeight) * holdSlow;
+    const float dz = std::clamp (params.pitchBendDeadZoneCents, 0.0f, 100.0f) * 0.01f;
+    const float a = std::abs (centreDev);
+    if (! holdEngaged)
+    {
+        holdCount = a > std::max (kHoldEngageSemis, 2.0f * dz) ? holdCount + 1 : 0;
+        if (holdCount >= holdEngageHops)
+        {
+            holdEngaged = true;
+            holdCount = 0;
+        }
+    }
+    else
+    {
+        holdCount = a < std::max (kHoldReleaseSemis, dz) ? holdCount + 1 : 0;
+        if (holdCount >= holdReleaseHops)
+        {
+            holdEngaged = false;
+            holdCount = 0;
+        }
+    }
+    holdGain = holdEngaged ? std::min (1.0f, holdGain + holdGainIn) : std::max (0.0f, holdGain - holdGainOut);
+    return shaped;
+}
+
+void MelodyEngine::updatePitchBend (bool usable, float pitch, std::int64_t t, int offset, MidiEventBuffer& out) noexcept
 {
     if (! params.pitchBendEnabled)
     {
@@ -215,6 +322,8 @@ void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEv
             sendBendCentre (offset, out);
         return;
     }
+    if (usable)
+        bendVib.push (t, pitch);
     if (bendHopsSinceSend < bendIntervalHops)
         ++bendHopsSinceSend;
     if (sentNote < 0 || sentBaseNote < 0)
@@ -228,7 +337,10 @@ void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEv
     if (! usable)
         return; // unvoiced: hold the last bend
 
-    const float dev = pitch - static_cast<float> (sentBaseNote);
+    float dev = pitch - static_cast<float> (sentBaseNote);
+    const float shaped = shapeBendDeviation (pitch, t); // (keeps its state current in every mode)
+    if (params.pitchBendVibrato < 1.0f)
+        dev = shaped;
     if (! bendSmoothInit)
     {
         bendSmoothed = dev;
@@ -239,7 +351,8 @@ void MelodyEngine::updatePitchBend (bool usable, float pitch, int offset, MidiEv
         bendSmoothed = dev + bendCoeff * (bendSmoothed - dev);
     }
 
-    const int value = pitchBendValueFor (bendSmoothed);
+    const bool hold = params.pitchBendMode == PitchBendMode::Hold;
+    const int value = pitchBendValueFor (hold ? bendSmoothed * holdGain : bendSmoothed);
     const float range = static_cast<float> (std::clamp (params.pitchBendRange, 1, 24));
     const int step = std::max (1, static_cast<int> (std::lround (kBendStepCents * 0.01f / range * 8192.0f)));
     const bool changed = ! bendKnown || bendChannel != sentChannel
@@ -361,7 +474,7 @@ void MelodyEngine::analyseFrame (int offsetInBlock, MidiEventBuffer& out) noexce
     for (int i = 0; i < count; ++i)
         emit (events[i], offsetInBlock, out);
 
-    updatePitchBend (usable, f.pitch, offsetInBlock, out);
+    updatePitchBend (usable, f.pitch, f.time, offsetInBlock, out);
 }
 
 void MelodyEngine::emit (const TrackerEvent& e, int offset, MidiEventBuffer& out) noexcept
@@ -398,6 +511,10 @@ void MelodyEngine::emit (const TrackerEvent& e, int offset, MidiEventBuffer& out
             sentBaseNote = e.note;
             sentChannel = channel;
             bendSmoothInit = false;
+            holdInit = false;      // Hold: every note starts disengaged (the
+            holdEngaged = false;   // vibrato split carries over: it is in
+            holdCount = 0;         // absolute pitch)
+            holdGain = 0.0f;
         }
     }
     else
@@ -425,6 +542,8 @@ void MelodyEngine::flush (MidiEventBuffer& out, int sampleOffset) noexcept
         if (pendingOffNote >= 0 || ! sendBendCentre (sampleOffset, out))
             bendCentrePending = true; // no room: after the NoteOff, next process()/flush()
     bendSmoothInit = false;
+    bendVib.reset();
+    resetBendShape();
     smoother.reset();
 }
 

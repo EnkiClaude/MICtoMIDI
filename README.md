@@ -19,7 +19,8 @@ yet tried by many people: please send a take when something goes wrong
   note per sung syllable; pitch wobble never changes a held note).
   Optional **pitch-bend output** (bend range 1–24 semitones, dead zone) so
   the synth follows slides and vibrato while the note holds (best with
-  Note lock). The
+  Note lock); a vibrato amount, and a *Hold* mode that keeps held notes
+  centred and bends only on deliberate slides. The
   window shows the detected note, Hz, cents, confidence and a scrolling
   pitch trace with the sent notes.
 - **Beatbox mode:** vocal percussion → General MIDI drums on channel 10

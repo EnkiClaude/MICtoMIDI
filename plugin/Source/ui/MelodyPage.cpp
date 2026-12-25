@@ -442,6 +442,13 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
                             "stays put. Best with Note lock.");
     bendRange = &scale.add<ParamSlider> (state, id::melBendRange, "Bend range", accent,
                                          "Pitch-bend range in semitones: set your synth's bend range to the same value");
+    // Shown only while pitch bend is on (the group keeps its old height
+    // otherwise; with it, one row more than before, so the minimum size
+    // keeps its trace: the vibrato amount lives in Advanced).
+    bendMode = &scale.add<ParamCombo> (state, id::melBendMode, "Bend mode",
+                                       "Follow: the bend follows your voice. Hold: the bend stays centred while you hold "
+                                       "a note (vibrato, wobble) and only follows when you slide away on purpose.");
+    bendMode->setVisible (state.getRawParameterValue (id::melBendOn)->load() >= 0.5f);
 
     velocity.add<ParamSlider> (state, id::velSensitivity, "Sensitivity", accent,
                                "0 % = always the fixed velocity, 100 % = velocity follows how loud you are");
@@ -463,6 +470,9 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
                                "How strong a re-attack must be to retrigger the same note");
     advanced.add<ParamSlider> (state, id::melBendDeadZone, "Bend dead zone", accent,
                                "Pitch bend: wobble smaller than this (cents) is not bent, so held notes stay in tune");
+    advanced.add<ParamSlider> (state, id::melBendVibrato, "Bend vibrato", accent,
+                               "Pitch bend: how much of your vibrato is bent. 100 % = all of it, 0 % = a flat note "
+                               "(slides still come through)");
 
     for (auto* gr : { &detection, &notes, &scale, &velocity })
         addAndMakeVisible (*gr);
@@ -502,10 +512,15 @@ void MelodyPage::update (const NoteDisplay::State& s, double latencyMs, double s
     minNote->setLocked (! manual, why, (double) m.minNoteMs);
 
     const bool bendOn = state.getRawParameterValue (id::melBendOn)->load() >= 0.5f;
-    bendRange->setHint (bendOn ? "Set your synth's bend range to match" : juce::String());
+    if (bendMode->isVisible() != bendOn)
+    {
+        bendMode->setVisible (bendOn);
+        scale.resized();
+    }
 
     // Hints appearing/disappearing change the groups' preferred heights:
     // re-lay out (the floating Advanced panel would be clipped otherwise).
+    // (Rows shown or hidden, too.)
     const std::array<int, 5> layoutKey { advanced.getPreferredHeight(), detection.getPreferredHeight(),
                                          notes.getPreferredHeight(), scale.getPreferredHeight(),
                                          velocity.getPreferredHeight() };
