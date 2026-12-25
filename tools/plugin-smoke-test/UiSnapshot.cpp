@@ -12,6 +12,7 @@
 
 #include <m2m/melody/Stability.h>
 
+#include <algorithm>
 #include <iostream>
 
 namespace

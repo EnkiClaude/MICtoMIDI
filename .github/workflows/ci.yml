@@ -171,7 +171,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         id: build
-        run: cmake --build build
+        run: cmake --build build -- -k 0   # keep going: report every compile error at once
       - name: Test (unit tests, real-time safety, regression gates, take replay)
         run: ctest --test-dir build --output-on-failure
       - name: Gate metrics identical to the committed (Linux) baselines

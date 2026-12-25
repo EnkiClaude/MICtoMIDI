@@ -30,6 +30,7 @@
 #include <m2m/melody/Stability.h>
 #include <m2m/params/PluginParams.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <iostream>

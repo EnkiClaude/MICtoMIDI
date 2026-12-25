@@ -18,6 +18,7 @@
 #include "m2m/test/Drums.h"
 #include "m2m/test/Scenarios.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
