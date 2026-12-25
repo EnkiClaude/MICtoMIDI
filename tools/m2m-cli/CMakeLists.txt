@@ -16,6 +16,12 @@ if(M2M_BUILD_TESTS)
                      -DCLI=$<TARGET_FILE:m2m-cli>
                      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/smoke
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/SmokeTest.cmake)
+    # Key detection (Listen for key) on generated melodies with known keys.
+    add_test(NAME m2m_cli_key_detect
+             COMMAND ${CMAKE_COMMAND}
+                     -DCLI=$<TARGET_FILE:m2m-cli>
+                     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/key
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/KeyTest.cmake)
 
     # Metric regression gates (PLAN.md section 9): exit code 4 on a regression.
     # Deterministic: no wall-clock metric is gated.
