@@ -18,3 +18,9 @@ if(NOT MSVC)
 else()
     target_compile_options(m2m_testsupport PRIVATE /fp:precise)
 endif()
+
+# MSVC flags std::sscanf / std::fopen / std::getenv as "unsafe" (C4996) and
+# wants its non-standard *_s variants; the test code keeps the portable calls.
+if(MSVC)
+    target_compile_definitions(m2m_testsupport PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()

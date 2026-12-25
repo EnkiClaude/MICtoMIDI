@@ -1,6 +1,29 @@
 #include "PluginEditor.h"
 #include "Parameters.h"
 
+#if JucePlugin_Build_Standalone
+ // StandalonePluginHolder: the standalone app's MIDI output device (Options ->
+ // Audio/MIDI Settings -> MIDI Output). The holder is null in the plugin formats.
+ #include <juce_audio_utils/juce_audio_utils.h>
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
+
+namespace
+{
+const juce::String headphonesTip = juce::String::fromUTF8 ("Tip: use headphones. Sound from speakers leaking into the mic causes stray notes.");
+
+/** Name of the MIDI output device picked in the standalone app's settings, or empty. */
+juce::String standaloneMidiOutputName()
+{
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        if (auto* out = holder->deviceManager.getDefaultMidiOutput())
+            return out->getName();
+   #endif
+    return {};
+}
+} // namespace
+
 using m2m::params::Mode;
 namespace ui = m2m::ui;
 
@@ -16,8 +39,7 @@ MicToMidiEditor::MicToMidiEditor (MicToMidiProcessor& p)
     addChildComponent (beatboxPage);
 
     ui::styleLabel (footer, 12.0f, ui::colours::textFaint);
-    footer.setText (juce::String::fromUTF8 ("Tip: use headphones. Sound from speakers leaking into the mic causes stray notes."),
-                    juce::dontSendNotification);
+    footer.setText (headphonesTip, juce::dontSendNotification);
     addAndMakeVisible (footer);
 
     // Record take.
@@ -136,12 +158,30 @@ void MicToMidiEditor::timerCallback()
     info.gateDb = mode == Mode::Melody ? raw (m2m::params::id::melOnDb) : raw (m2m::params::id::bbMinLevelDb);
     info.latencyMs = latencyMs;
     info.notesSent = processor.getNotesSent();
+    juce::String footerText = headphonesTip;
     if (processor.isStandalone())
     {
+        // MIDI goes to the virtual port (macOS, Linux) and to the MIDI output
+        // device picked in Options -> Audio/MIDI Settings, if any. Windows has
+        // no virtual ports: there the device route (loopMIDI) is the only one.
         const auto& vo = processor.getVirtualMidiOut();
-        info.statusOk = vo.isOpen();
-        info.status = vo.isOpen() ? "MIDI out: virtual port \"" + vo.getPortName() + "\""
-                                  : juce::String ("Virtual MIDI port unavailable on this OS");
+        const auto device = standaloneMidiOutputName();
+        info.statusOk = vo.isOpen() || device.isNotEmpty();
+        if (vo.isOpen())
+            info.status = "MIDI out: virtual port \"" + vo.getPortName() + "\"";
+        else if (device.isNotEmpty())
+            info.status = "MIDI out: " + device;
+        else
+        {
+            info.status = "No MIDI out: see the hint below";
+           #if JUCE_WINDOWS
+            footerText = "No MIDI output. On Windows, use the VST3 plugin, or route through loopMIDI "
+                         "and pick it in Options > Audio/MIDI Settings > MIDI Output.";
+           #else
+            footerText = "No virtual MIDI port on this system. Pick a MIDI output in "
+                         "Options > Audio/MIDI Settings > MIDI Output, or use the plugin.";
+           #endif
+        }
     }
     else
     {
@@ -175,6 +215,8 @@ void MicToMidiEditor::timerCallback()
         info.statusOk = false;
     }
     header.update (info);
+    if (footer.getText() != footerText)
+        footer.setText (footerText, juce::dontSendNotification);
 
     // Pages.
     if (mode == Mode::Melody)
