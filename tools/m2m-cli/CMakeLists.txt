@@ -16,6 +16,10 @@ if(M2M_BUILD_TESTS)
                      -DCLI=$<TARGET_FILE:m2m-cli>
                      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/smoke
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/SmokeTest.cmake)
+    # CPU benchmark (informational; only checks that it runs and the output
+    # is the same on every repeat).
+    add_test(NAME m2m_cli_bench_smoke
+             COMMAND m2m-cli bench --blocks 128 --repeat 2 --scenarios vibrato,kick_only)
     # Key detection (Listen for key) on generated melodies with known keys.
     add_test(NAME m2m_cli_key_detect
              COMMAND ${CMAKE_COMMAND}

@@ -17,9 +17,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -64,7 +66,7 @@ namespace
     const std::set<std::string> kValueOptions {
         "--mode", "--truth", "--out", "--report", "--block", "--tolerance-ms",
         "--scenarios", "--baseline", "--write-baseline", "--sample-rate", "--format", "--max-bend-rms-cents",
-        "--expect-key",
+        "--expect-key", "--blocks", "--repeat", "--configs",
     };
     const std::set<std::string> kFlags { "--help", "-h", "--quiet", "--dump-hits", "--verbose", "-v",
                                          "--expect-identical", "--write-truth", "--force" };
@@ -198,6 +200,10 @@ namespace
             "              [--block N] [--sample-rate SR] [engine options]\n"
             "              key detection (Listen for key): suggested key, runner-up,\n"
             "              confidence and the notes sung (passive: notes unchanged)\n"
+            "  m2m-cli bench [--configs melody-free,melody-lock,melody-lock-bend,beatbox]\n"
+            "              [--blocks 64,128,512] [--repeat N] [--scenarios ...] [--report r.json]\n"
+            "              CPU per block on every scenario of the mode (wall clock) and a\n"
+            "              hash of the output (events, telemetry) to check optimisations\n"
             "\n"
             "Engine options (run, eval):\n"
             "  --set key=value   override an engine parameter (repeatable)\n"
@@ -1381,6 +1387,259 @@ namespace
         return j;
     }
 
+    //==========================================================================
+    // bench: per-block CPU cost of the engines (informational, wall clock).
+
+    struct BenchConfig
+    {
+        const char* name;
+        const char* mode;
+        std::vector<std::pair<std::string, std::string>> sets;
+    };
+
+    const std::vector<BenchConfig>& benchConfigs()
+    {
+        static const std::vector<BenchConfig> configs {
+            { "melody-free", "melody", {} },
+            { "melody-lock", "melody", { { "follow", "lock" } } },
+            { "melody-lock-bend", "melody", { { "follow", "lock" }, { "bend", "on" }, { "bendMode", "hold" },
+                                              { "bendVibrato", "0.5" } } },
+            { "beatbox", "beatbox", {} },
+        };
+        return configs;
+    }
+
+    /** FNV-1a over the bytes of a value (bit patterns, so floats are exact). */
+    template <typename T>
+    void fnv (std::uint64_t& h, const T& v)
+    {
+        unsigned char bytes[sizeof (T)];
+        std::memcpy (bytes, &v, sizeof (T));
+        for (const unsigned char b : bytes)
+        {
+            h ^= b;
+            h *= 1099511628211ull;
+        }
+    }
+
+    struct BenchRun
+    {
+        double processSec = 0.0;
+        double audioSec = 0.0;
+        std::int64_t blocks = 0;
+        std::vector<double> blockMicros;
+        std::uint64_t hash = 1469598103934665603ull;
+    };
+
+    /** Runs a fresh engine over one signal (as eval does); times every
+        process() call and hashes the output events (absolute sample
+        positions) and the telemetry. */
+    void benchOne (m2m::IEngine& engine, const std::vector<float>& audio, double sampleRate, int blockSize,
+                   BenchRun& run)
+    {
+        using Clock = std::chrono::steady_clock;
+        engine.prepare (sampleRate, blockSize);
+        engine.reset();
+        m2m::MidiEventBuffer buf;
+        buf.reserve (256);
+        auto* melody = dynamic_cast<m2m::MelodyEngine*> (&engine);
+        auto* beatbox = dynamic_cast<m2m::BeatboxEngine*> (&engine);
+        m2m::HitInfo hits[64];
+
+        const auto hashEvents = [&] (std::int64_t blockStart)
+        {
+            for (const auto& e : buf)
+            {
+                fnv (run.hash, blockStart + e.sampleOffset);
+                fnv (run.hash, static_cast<int> (e.type));
+                fnv (run.hash, e.channel);
+                fnv (run.hash, e.note);
+                fnv (run.hash, e.velocity);
+                fnv (run.hash, e.bend);
+            }
+            buf.clear();
+        };
+
+        const auto block = static_cast<std::size_t> (blockSize);
+        for (std::size_t start = 0; start < audio.size(); start += block)
+        {
+            const auto n = static_cast<int> (std::min (block, audio.size() - start));
+            const auto t0 = Clock::now();
+            engine.process (audio.data() + start, n, buf);
+            const double dt = std::chrono::duration<double> (Clock::now() - t0).count();
+            run.processSec += dt;
+            run.blockMicros.push_back (1e6 * dt);
+            ++run.blocks;
+            hashEvents (static_cast<std::int64_t> (start));
+            if (melody != nullptr)
+            {
+                fnv (run.hash, melody->currentFrequencyHz());
+                fnv (run.hash, melody->currentPitchMidi());
+                fnv (run.hash, melody->currentConfidence());
+                fnv (run.hash, melody->inputLevelDb());
+                fnv (run.hash, melody->lastPitchBend());
+            }
+            if (beatbox != nullptr)
+            {
+                fnv (run.hash, beatbox->inputLevelDb());
+                int k = 0;
+                while ((k = beatbox->getRecentHits (hits, 64)) > 0)
+                    for (int i = 0; i < k; ++i)
+                    {
+                        fnv (run.hash, hits[i].onsetSample);
+                        fnv (run.hash, hits[i].emitSample);
+                        fnv (run.hash, static_cast<int> (hits[i].cls));
+                        fnv (run.hash, hits[i].score);
+                        fnv (run.hash, hits[i].velocity);
+                        fnv (run.hash, hits[i].accepted);
+                        for (const float f : hits[i].features.v)
+                            fnv (run.hash, f);
+                    }
+            }
+        }
+        engine.flush (buf, 0);
+        hashEvents (static_cast<std::int64_t> (audio.size()));
+        run.audioSec += static_cast<double> (audio.size()) / sampleRate;
+    }
+
+    int cmdBench (const Args& args)
+    {
+        Common c;
+        if (! parseCommon (args, c, false))
+            return kUsage;
+        if (! args.positional.empty())
+        {
+            std::fprintf (stderr, "error: bench takes no positional arguments\n");
+            return kUsage;
+        }
+
+        std::vector<int> blocks;
+        for (const auto& b : split (args.get ("--blocks", "64,128,512"), ','))
+        {
+            int v = 0;
+            if (! parseInt (b, v))
+            {
+                std::fprintf (stderr, "error: --blocks needs positive integers, got '%s'\n", b.c_str());
+                return kUsage;
+            }
+            blocks.push_back (v);
+        }
+        int repeat = 3;
+        if (args.has ("--repeat") && ! parseInt (args.get ("--repeat"), repeat))
+        {
+            std::fprintf (stderr, "error: --repeat needs a positive integer\n");
+            return kUsage;
+        }
+        std::vector<std::string> wanted;
+        if (args.has ("--configs"))
+            wanted = split (args.get ("--configs"), ',');
+
+        // Signals: every scenario of the mode, rendered once per mode.
+        std::map<std::string, std::vector<std::vector<float>>> signals;
+        const auto signalsFor = [&] (const std::string& mode) -> const std::vector<std::vector<float>>&
+        {
+            auto& s = signals[mode];
+            if (s.empty())
+            {
+                std::vector<std::string> names;
+                const std::string spec = args.get ("--scenarios", "all-" + mode);
+                if (resolveScenarios (spec, names))
+                    for (const auto& info : scenarioCatalogue())
+                        if (categoryName (info.category) == mode
+                            && std::find (names.begin(), names.end(), info.name) != names.end())
+                            if (const auto sc = makeScenario (info.name, c.sampleRate))
+                                s.push_back (sc->audio);
+            }
+            return s;
+        };
+
+        std::printf ("%-18s %6s %8s %9s %10s %10s %10s  %s\n", "config", "block", "audio s", "cpu %",
+                     "mean us", "p99 us", "worst us", "output hash");
+        Json report = reportHeader ("bench", c);
+        Json rows = Json::array();
+        int ran = 0;
+        for (const auto& cfg : benchConfigs())
+        {
+            if (! wanted.empty() && std::find (wanted.begin(), wanted.end(), cfg.name) == wanted.end())
+                continue;
+            Common cc = c;
+            cc.mode = cfg.mode;
+            cc.settings.values = cfg.sets;
+            cc.settings.values.insert (cc.settings.values.end(), c.settings.values.begin(), c.settings.values.end());
+            int rc = kOk;
+            if (engineOrComplain (cc, rc) == nullptr)
+                return rc;
+            const auto& sigs = signalsFor (cfg.mode);
+            if (sigs.empty())
+                continue;
+            ++ran;
+
+            for (const int bs : blocks)
+            {
+                // Best of `repeat` for each statistic (least disturbed by the OS);
+                // the hash must agree across repeats.
+                double bestCpu = 1e30, bestMean = 1e30, bestP99 = 1e30, bestWorst = 1e30, audioSec = 0.0;
+                std::uint64_t hash = 0;
+                for (int r = 0; r < repeat; ++r)
+                {
+                    BenchRun run;
+                    run.blockMicros.reserve (1 << 16);
+                    for (const auto& sig : sigs)
+                    {
+                        auto engine = engineOrComplain (cc, rc);
+                        benchOne (*engine, sig, c.sampleRate, bs, run);
+                    }
+                    if (r > 0 && run.hash != hash)
+                    {
+                        std::fprintf (stderr, "error: %s output differs between repeats\n", cfg.name);
+                        return kMismatch;
+                    }
+                    hash = run.hash;
+                    audioSec = run.audioSec;
+                    auto sorted = run.blockMicros;
+                    std::sort (sorted.begin(), sorted.end());
+                    const double p99 = sorted[std::min (sorted.size() - 1, sorted.size() * 99 / 100)];
+                    bestCpu = std::min (bestCpu, 100.0 * run.processSec / run.audioSec);
+                    bestMean = std::min (bestMean, 1e6 * run.processSec / static_cast<double> (run.blocks));
+                    bestP99 = std::min (bestP99, p99);
+                    bestWorst = std::min (bestWorst, sorted.back());
+                }
+                char hashText[17];
+                std::snprintf (hashText, sizeof (hashText), "%016llx", static_cast<unsigned long long> (hash));
+                std::printf ("%-18s %6d %8.1f %9.3f %10.2f %10.2f %10.2f  %s\n", cfg.name, bs, audioSec, bestCpu,
+                             bestMean, bestP99, bestWorst, hashText);
+                Json row = Json::object();
+                row["config"] = std::string (cfg.name);
+                row["blockSize"] = bs;
+                row["audioSec"] = audioSec;
+                row["cpuPercent"] = bestCpu;
+                row["meanBlockMicros"] = bestMean;
+                row["p99BlockMicros"] = bestP99;
+                row["worstBlockMicros"] = bestWorst;
+                row["outputHash"] = std::string (hashText);
+                rows.push (std::move (row));
+            }
+        }
+        if (ran == 0)
+        {
+            std::fprintf (stderr, "error: no configuration selected (melody-free, melody-lock, melody-lock-bend, beatbox)\n");
+            return kUsage;
+        }
+        std::printf ("cpu %% = process time / audio time (one core, best of %d); worst = slowest block\n", repeat);
+        if (args.has ("--report"))
+        {
+            report["rows"] = std::move (rows);
+            std::string err;
+            if (! writeJsonFile (args.get ("--report"), report, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            std::printf ("  wrote %s\n", args.get ("--report").c_str());
+        }
+        return kOk;
+    }
+
     int cmdKey (const Args& args)
     {
         Common c;
@@ -1558,6 +1817,7 @@ int main (int argc, char** argv)
     if (cmd == "take")      return cmdTake (args);
     if (cmd == "corpus")    return cmdCorpus (args);
     if (cmd == "key")       return cmdKey (args);
+    if (cmd == "bench")     return cmdBench (args);
 
     std::fprintf (stderr, "error: unknown command '%s'\n", cmd.c_str());
     printUsage();
