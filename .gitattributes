@@ -1,0 +1,9 @@
+# Same bytes on every OS: the regression baselines, golden JSON and CSV test
+# data are compared and parsed byte-for-byte, so Windows checkouts must not
+# turn LF into CRLF (git's core.autocrlf is on by default on Windows).
+* text=auto eol=lf
+
+*.wav binary
+*.mid binary
+*.png binary
+*.zip binary

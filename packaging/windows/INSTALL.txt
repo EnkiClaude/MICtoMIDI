@@ -1,0 +1,28 @@
+MICtoMIDI for Windows (x64) - unsigned test build
+=================================================
+
+Built and tested automatically in CI; not yet tried on a real PC.
+Please report what works and what does not.
+
+VST3 plugin (recommended, e.g. in Ableton Live)
+-----------------------------------------------
+1. Copy the folder "MICtoMIDI.vst3" (the whole folder) to
+       C:\Program Files\Common Files\VST3\
+   (Windows asks for administrator permission.)
+2. In Live: Options > Preferences > Plug-Ins: turn on
+   "Use VST3 Plug-In System Folders", then click "Rescan".
+3. MICtoMIDI appears under Plug-Ins > VST3 as an instrument.
+   See docs/ableton-setup.md for routing its MIDI to another track.
+
+Standalone app
+--------------
+Run "MICtoMIDI.exe" (no installation needed).
+Windows SmartScreen may say "Windows protected your PC" because the app is
+not signed: click "More info", then "Run anyway".
+
+Windows has no virtual MIDI ports, so the standalone app needs a loopback
+MIDI driver to reach other programs:
+1. Install loopMIDI (free, by Tobias Erichsen) and create a port.
+2. In MICtoMIDI: Options > Audio/MIDI Settings > MIDI Output: pick the
+   loopMIDI port.
+3. In your DAW, enable that port as a MIDI input.

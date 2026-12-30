@@ -2,6 +2,7 @@
 
 #include "DrumSynth.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 

@@ -46,6 +46,35 @@ To uninstall, delete `/Applications/MICtoMIDI.app`,
 `/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3` and
 `/Library/Audio/Plug-Ins/Components/MICtoMIDI.component`.
 
+## Installing (Windows)
+
+> Windows builds are made and tested automatically (CI), but **nobody has
+> tried them on a real PC yet**. Please tell us how it goes.
+
+1. On GitHub, open the latest **CI** run and download
+   **MICtoMIDI-windows-x64** under *Artifacts*, then unzip it.
+2. **Plugin:** copy the whole `MICtoMIDI.vst3` folder to
+   `C:\Program Files\Common Files\VST3\` (Windows asks for administrator
+   permission). In Live: *Options → Preferences → Plug-Ins*, switch on
+   **Use VST3 Plug-In System Folders** and click **Rescan**. Then follow
+   *Option A* below; the routing is the same as on a Mac.
+3. **Standalone app:** run `MICtoMIDI.exe`. It isn't signed, so Windows
+   SmartScreen may say "Windows protected your PC": click **More info →
+   Run anyway**. Windows has no virtual MIDI ports, so the app needs a
+   loopback MIDI driver to reach Live:
+   1. Install **loopMIDI** (free, by Tobias Erichsen) and add a port.
+   2. In MICtoMIDI: *Options → Audio/MIDI Settings*: pick your microphone
+      as the input and the loopMIDI port under **MIDI Output**. The top
+      right of the window then says **MIDI out: loopMIDI Port** (or your
+      port's name).
+   3. In Live: *Options → Preferences → Link, Tempo & MIDI*: switch on
+      **Track** for the loopMIDI input, then on a MIDI track set
+      **MIDI From → loopMIDI Port**, Monitor **In**.
+
+   For Live the plugin route is simpler (nothing extra to install).
+
+To uninstall, delete the `MICtoMIDI.vst3` folder and the `.exe`.
+
 ---
 
 ## Option A: the plugin
@@ -81,8 +110,8 @@ MICtoMIDI mixes both inputs together.
    *MICtoMIDI* input.
 5. On a MIDI track with an instrument: **MIDI From → MICtoMIDI**, Monitor **In**.
 
-On Windows the app cannot create a MIDI port by itself yet (it needs loopMIDI);
-use the plugin instead.
+On Windows the app cannot create a MIDI port by itself: route it through
+loopMIDI (see *Installing (Windows)* above) or use the plugin.
 
 ---
 

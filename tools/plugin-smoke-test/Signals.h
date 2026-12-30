@@ -3,6 +3,7 @@
 // Deterministic test signals shared by the hosting smoke test and the UI
 // snapshot tool. Each function appends to `out` at sample rate `sr`.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <numbers>

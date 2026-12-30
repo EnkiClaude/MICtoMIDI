@@ -20,6 +20,11 @@ set_target_properties(mictomidi_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Same results on every compiler/architecture (the m2m-cli regression gate
 # compares against stored baselines): no fused multiply-add contraction,
 # which clang enables by default on arm64.
+# MSVC: /fp:precise (its default, stated explicitly) never contracts to FMA
+# unless /fp:contract is given, and x64 code uses SSE2 (no x87 80-bit
+# intermediates), so results match gcc/clang with -ffp-contract=off.
 if(NOT MSVC)
     target_compile_options(mictomidi_core PRIVATE -ffp-contract=off)
+else()
+    target_compile_options(mictomidi_core PRIVATE /fp:precise)
 endif()

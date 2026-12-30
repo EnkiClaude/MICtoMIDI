@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
+
 using namespace m2m::test;
 using Catch::Matchers::WithinAbs;
 using m2m::MidiEvent;

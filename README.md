@@ -37,6 +37,11 @@ yet tried by many people: please send a take when something goes wrong
   takes into a regression gate (`tests/corpus/takes/`).
 - **Mac installer:** a `.pkg` with the app and the VST3/AU plug-ins,
   universal (Apple Silicon and Intel). Not signed yet.
+- **Windows (x64):** VST3 plug-in and standalone app, built and tested in
+  CI (unit tests, regression gates with the same metrics as Linux, hosted
+  VST3 smoke test, pluginval), **not yet tried on a real PC**. Unsigned zip,
+  no installer yet. The standalone app needs loopMIDI on Windows (no
+  virtual MIDI ports there); the VST3 does not.
 - Accuracy is measured on every change by an offline harness (`m2m-cli`) with
   44 synthetic scenarios (26 melody, 17 beatbox, 1 trigger) and a CI regression gate; see [docs/m2m-cli.md](docs/m2m-cli.md).
 
@@ -53,11 +58,18 @@ latest CI run's *Artifacts* on GitHub and open the `.pkg` with
 **right-click → Open** (it isn't signed yet). Details:
 [docs/ableton-setup.md](docs/ableton-setup.md#installing-mac).
 
+**Install on Windows:** download **MICtoMIDI-windows-x64** from the latest
+CI run's *Artifacts*, copy the `MICtoMIDI.vst3` folder to
+`C:\Program Files\Common Files\VST3\` and/or run `MICtoMIDI.exe` (see
+`INSTALL.txt` inside; it isn't signed, so SmartScreen asks: *More info → Run
+anyway*). Details: [docs/ableton-setup.md](docs/ableton-setup.md#installing-windows).
+
 Set-up guide for Ableton Live (standalone app or plugin, calibration, latency):
 **[docs/ableton-setup.md](docs/ableton-setup.md)**.
 
 In short: the standalone app creates a virtual MIDI port named
-**MICtoMIDI** (macOS/Linux) that Live or any other DAW can use as a MIDI
+**MICtoMIDI** (macOS/Linux; on Windows pick a loopMIDI port as its MIDI
+output instead) that Live or any other DAW can use as a MIDI
 input. As a plugin, MICtoMIDI is an **instrument** that takes the mic
 through its **sidechain** (or main) input, because Live only forwards MIDI
 from instruments; a second MIDI track picks up its notes with *MIDI From →
@@ -104,6 +116,15 @@ installer below).
 
 Linux needs the JUCE system packages:
 `libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev`.
+
+Windows (x64, MSVC from Visual Studio 2022 or later; CI uses the
+`windows-latest` image's Visual Studio): run the same commands from an
+*x64 Native Tools Command Prompt* (it puts `cl`, CMake and Ninja on the
+PATH; CI does the same with `ilammy/msvc-dev-cmd`). Builds the
+VST3 and the standalone `.exe` (no AU). With the Visual Studio generator
+instead of Ninja, outputs go under `Release/` subfolders per target and ctest
+needs `-C Release`. CI uploads `MICtoMIDI-windows-x64` (the `.vst3` folder,
+the `.exe` and `INSTALL.txt`).
 
 Build outputs: `build/plugin/MICtoMIDI_artefacts/Release/{VST3,AU,Standalone}/`.
 
