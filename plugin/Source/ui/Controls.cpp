@@ -134,7 +134,8 @@ int ControlGroup::getPreferredHeight() const
 {
     int h = titleHeight + padding;
     for (auto& r : rows)
-        h += r->getPreferredHeight() + gap;
+        if (r->isVisible()) // hidden rows take no space
+            h += r->getPreferredHeight() + gap;
     return h;
 }
 
@@ -160,6 +161,8 @@ void ControlGroup::resized()
     r.removeFromTop (titleHeight);
     for (auto& row : rows)
     {
+        if (! row->isVisible())
+            continue;
         row->setBounds (r.removeFromTop (row->getPreferredHeight()));
         r.removeFromTop (gap);
     }

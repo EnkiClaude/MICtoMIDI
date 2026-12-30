@@ -56,6 +56,10 @@ namespace m2m::params
         inline constexpr const char* melBendOn       = "mel_bend_on";
         inline constexpr const char* melBendRange    = "mel_bend_range";     // semitones, 1..24
         inline constexpr const char* melBendDeadZone = "mel_bend_deadzone";  // cents, 0..100
+        // Bend mode and vibrato amount (added later; missing values load as
+        // their defaults: Follow, 100 %, the bend before they existed).
+        inline constexpr const char* melBendMode     = "mel_bend_mode";      // Follow / Hold
+        inline constexpr const char* melBendVibrato  = "mel_bend_vibrato";   // 0..1
 
         // Beatbox (per-class IDs: see drumParamId())
         inline constexpr const char* bbSensitivity  = "bb_sensitivity";
@@ -114,7 +118,7 @@ namespace m2m::params
         float melDetector, melMinHz, melMaxHz, melConfidence, melOnDb, melOffDb, melMinNoteMs,
               melHysteresis, melMinStableMs, melReleaseMs, melRetrigger, melRetrigSens, melScale,
               melRoot, melTranspose, melChannel, melFollow, melStability, melManual,
-              melBendOn, melBendRange, melBendDeadZone;
+              melBendOn, melBendRange, melBendDeadZone, melBendMode, melBendVibrato;
 
         // Beatbox
         float bbSensitivity, bbMinLevelDb, bbRefractoryMs, bbWindowMs, bbClassifier, bbGateMs, bbChannel;

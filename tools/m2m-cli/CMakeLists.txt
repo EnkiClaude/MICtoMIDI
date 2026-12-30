@@ -32,6 +32,23 @@ if(M2M_BUILD_TESTS)
     add_test(NAME m2m_cli_gate_melody_lock_bend
              COMMAND m2m-cli eval --mode melody --set follow=lock --set bend=on --set bendRange=12 --tolerance-ms 100
                      --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody_lock.json)
+    # Bend mode Hold and the vibrato amount do not change the notes either.
+    add_test(NAME m2m_cli_gate_melody_lock_bend_hold
+             COMMAND m2m-cli eval --mode melody --set follow=lock --set bend=on --set bendMode=hold --set bendVibrato=0.5
+                     --tolerance-ms 100 --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody_lock.json)
+    add_test(NAME m2m_cli_gate_melody_bend_vibrato0
+             COMMAND m2m-cli eval --mode melody --set bend=on --set bendVibrato=0
+                     --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody.json)
+    # Bend signal: Hold keeps the bend centred on held notes with vibrato and
+    # drift (Note lock: one note per tone); vibrato 0 % flattens the vibrato
+    # (Follow 100 %: ~32 / 25 ct RMS on vibrato / tremolo_vibrato; 0 %: ~13 / 12,
+    # mostly the first vibrato cycle, before it is found).
+    add_test(NAME m2m_cli_gate_bend_hold_centred
+             COMMAND m2m-cli eval --mode melody --scenarios vibrato,tremolo_vibrato,wide_vibrato_buildup,pitch_drift,sustained_notes,voice_formants
+                     --set follow=lock --set bend=on --set bendMode=hold --tolerance-ms 100 --max-bend-rms-cents 1)
+    add_test(NAME m2m_cli_gate_bend_vibrato0
+             COMMAND m2m-cli eval --mode melody --scenarios vibrato,tremolo_vibrato
+                     --set follow=lock --set bend=on --set bendVibrato=0 --tolerance-ms 100 --max-bend-rms-cents 16)
     # Real-take corpus gate (tests/corpus/takes/README.md): only when at
     # least one take has a truth.json, so an empty corpus keeps CI green.
     file(GLOB M2M_CORPUS_TRUTHS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/corpus/takes/*/truth.json")

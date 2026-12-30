@@ -176,6 +176,29 @@ int main (int argc, char** argv)
                   << (manual ? "on" : "off") << "\n";
         ok &= okMigration;
     }
+    // A session saved before the bend mode / vibrato amount existed (bend on,
+    // mode and vibrato set elsewhere first): they load as Follow / 100 %.
+    {
+        setParam (p, m2m::params::id::melBendMode, 1.0f);
+        setParam (p, m2m::params::id::melBendVibrato, 0.2f);
+        juce::XmlElement old ("MICtoMIDI");
+        old.setAttribute ("stateVersion", 3);
+        for (auto [id, v] : { std::pair { m2m::params::id::melBendOn, 1.0 }, { m2m::params::id::melBendRange, 12.0 } })
+        {
+            auto* e = old.createNewChildElement ("PARAM");
+            e->setAttribute ("id", id);
+            e->setAttribute ("value", v);
+        }
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (old, block);
+        p.setStateInformation (block.getData(), (int) block.getSize());
+        const auto raw = [&] (const char* id) { return p.getState().getRawParameterValue (id)->load(); };
+        const bool okDefaults = raw (m2m::params::id::melBendOn) >= 0.5f && std::abs (raw (m2m::params::id::melBendRange) - 12.0f) < 0.01f
+                                && raw (m2m::params::id::melBendMode) < 0.5f
+                                && std::abs (raw (m2m::params::id::melBendVibrato) - 1.0f) < 1.0e-4f;
+        std::cout << (okDefaults ? "PASS" : "FAIL") << " state without bend mode / vibrato loads Follow / 100 %\n";
+        ok &= okDefaults;
+    }
     {
         juce::XmlElement fresh ("MICtoMIDI");
         fresh.setAttribute ("stateVersion", m2m::params::stateVersion);
@@ -215,6 +238,11 @@ int main (int argc, char** argv)
         ok &= snapshot (p, s, dir.getChildFile ("melody-bend-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
         ok &= snapshot (p, s, dir.getChildFile ("melody-bend-advanced-min.png"), MicToMidiEditor::minWidth,
                         MicToMidiEditor::minHeight, "Advanced");
+        setParam (p, m2m::params::id::melBendMode, 1.0f);
+        setParam (p, m2m::params::id::melBendVibrato, 0.4f);
+        ok &= snapshot (p, s, dir.getChildFile ("melody-bend-hold-min.png"), MicToMidiEditor::minWidth, MicToMidiEditor::minHeight);
+        setParam (p, m2m::params::id::melBendMode, 0.0f);
+        setParam (p, m2m::params::id::melBendVibrato, 1.0f);
         setParam (p, m2m::params::id::melBendOn, 0.0f);
         setParam (p, m2m::params::id::melBendRange, 2.0f);
         setParam (p, m2m::params::id::melManual, 1.0f);

@@ -68,6 +68,13 @@ first.
   added to `melody` and `melody_lock`; unit test over start phases.
 
 ### 2. Vibrato amount and IntelliBend-style hold for pitch-bend output
+> **Status: done** (`bendVibrato` 0–100 % and `bendMode` Follow/Hold;
+> plugin `mel_bend_vibrato`, `mel_bend_mode`; see docs/m2m-cli.md,
+> "Vibrato amount and bend mode"). Differences from the plan below: the
+> amount goes to 100 % (not 150 %), and Hold centres the whole bend while
+> disengaged (vibrato included), as IntelliBend does; the vibrato amount
+> applies once a slide has engaged it.
+
 - **User value:** high for people who already use bend output. Dubler
   (IntelliBend vs TruBend) and imitone (vibrato control) both offer this,
   and today our bend reproduces all of the voice's vibrato or none of it

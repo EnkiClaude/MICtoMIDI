@@ -60,7 +60,7 @@ namespace
 
     const std::set<std::string> kValueOptions {
         "--mode", "--truth", "--out", "--report", "--block", "--tolerance-ms",
-        "--scenarios", "--baseline", "--write-baseline", "--sample-rate", "--format",
+        "--scenarios", "--baseline", "--write-baseline", "--sample-rate", "--format", "--max-bend-rms-cents",
     };
     const std::set<std::string> kFlags { "--help", "-h", "--quiet", "--dump-hits", "--verbose", "-v",
                                          "--expect-identical", "--write-truth", "--force" };
@@ -181,7 +181,8 @@ namespace
             "  m2m-cli scenarios\n"
             "  m2m-cli eval --mode <mode> [--scenarios a,b,c|all|all-melody|all-beatbox|all-trigger]\n"
             "              [--report r.json] [--baseline b.json] [--write-baseline b.json]\n"
-            "              [--block N] [--tolerance-ms T] [--sample-rate SR] [engine options]\n"
+            "              [--block N] [--tolerance-ms T] [--sample-rate SR] [--max-bend-rms-cents C]\n"
+            "              [engine options]\n"
             "  m2m-cli settings --mode <melody|beatbox>      (list the --set keys)\n"
             "  m2m-cli take <take-folder> [--report r.json] [--expect-identical]\n"
             "              [--write-truth [--force]] [--tolerance-ms T] [--block N]\n"
@@ -345,21 +346,44 @@ namespace
     }
 
     /** Pitch-bend message counts (melody with bend=on): total, mean per
-        second and the most in any 1 s window. */
+        second and the most in any 1 s window; and the RMS of the bend (cents,
+        time-weighted over the time a note sounds; `range` = bend range). */
     struct PitchBendStats
     {
         int count = 0;
         double perSecond = 0.0;
         int peakPerSecond = 0;
+        double rmsCents = 0.0;
     };
 
-    PitchBendStats pitchBendStats (const std::vector<TimedEvent>& events, double sampleRate, double durationSec)
+    PitchBendStats pitchBendStats (const std::vector<TimedEvent>& events, double sampleRate, double durationSec,
+                                   int range)
     {
         std::vector<std::int64_t> pos;
+        double sumSq = 0.0, weight = 0.0, bendCents = 0.0;
+        std::int64_t last = 0;
+        bool sounding = false;
         for (const auto& e : events)
+        {
+            if (sounding && e.samplePos > last)
+            {
+                const auto dt = static_cast<double> (e.samplePos - last);
+                sumSq += bendCents * bendCents * dt;
+                weight += dt;
+            }
+            last = e.samplePos;
             if (e.event.type == m2m::MidiEvent::Type::PitchBend)
+            {
                 pos.push_back (e.samplePos);
+                bendCents = (static_cast<double> (e.event.bend) - m2m::MidiEvent::bendCentre) / 8192.0 * 100.0 * range;
+            }
+            else if (e.event.type == m2m::MidiEvent::Type::NoteOn)
+                sounding = true;
+            else if (e.event.type == m2m::MidiEvent::Type::NoteOff)
+                sounding = false;
+        }
         PitchBendStats st;
+        st.rmsCents = weight > 0.0 ? std::sqrt (sumSq / weight) : 0.0;
         st.count = static_cast<int> (pos.size());
         st.perSecond = durationSec > 0.0 ? static_cast<double> (pos.size()) / durationSec : 0.0;
         const auto window = static_cast<std::int64_t> (std::llround (sampleRate));
@@ -676,6 +700,15 @@ namespace
         if (! c.settings.empty())
             std::printf ("engine: %s\n", engineDesc.c_str());
 
+        // Bend gate: the pitch-bend RMS (cents, while a note sounds) of every
+        // scenario must stay at or below this (e.g. Hold on vibrato).
+        double maxBendRms = -1.0;
+        if (args.has ("--max-bend-rms-cents") && ! parsePositive (args.get ("--max-bend-rms-cents"), maxBendRms))
+        {
+            std::fprintf (stderr, "error: --max-bend-rms-cents needs a positive number\n");
+            return kUsage;
+        }
+
         std::optional<Baseline> baseline;
         std::string err;
         if (args.has ("--baseline"))
@@ -715,6 +748,7 @@ namespace
         }
 
         std::vector<std::string> failures;
+        std::vector<std::string> bendFailures; // --max-bend-rms-cents
         double sumF1 = 0.0, sumOnsetF1 = 0.0, worstF1 = 1.0;
 
         std::printf ("%-22s %6s %6s %6s %8s %9s %9s %8s %5s %5s %7s\n", "scenario", "P", "R", "F1", "onsetF1",
@@ -737,10 +771,12 @@ namespace
                          m.f1, mo.f1, fmtMs (m.meanAbsOnsetErrorMs).c_str(), fmtMs (m.meanSignedOnsetErrorMs).c_str(),
                          m.falseTriggersPerMinute, m.octaveErrors, m.wrongPitch, 100.0 * r.realtimeFactor);
             sumRt += r.realtimeFactor;
-            const auto bendStats = pitchBendStats (r.events, sc->sampleRate, sc->durationSec());
+            const auto* melody = dynamic_cast<const m2m::MelodyEngine*> (engine.get());
+            const int bendRange = melody != nullptr ? std::clamp (melody->getParams().pitchBendRange, 1, 24) : 2;
+            const auto bendStats = pitchBendStats (r.events, sc->sampleRate, sc->durationSec(), bendRange);
             if (bendStats.count > 0)
-                std::printf ("  pitch bends: %d (%.0f/s mean, %d in the busiest second)\n", bendStats.count,
-                             bendStats.perSecond, bendStats.peakPerSecond);
+                std::printf ("  pitch bends: %d (%.0f/s mean, %d in the busiest second), RMS %.1f ct while a note sounds\n",
+                             bendStats.count, bendStats.perSecond, bendStats.peakPerSecond, bendStats.rmsCents);
             if (c.dumpHits)
                 printHits (hitLog, sc->sampleRate, &sc->notes, c.toleranceMs);
             printGlideCheck (m);
@@ -760,7 +796,15 @@ namespace
                 bj["count"] = bendStats.count;
                 bj["perSecond"] = bendStats.perSecond;
                 bj["peakPerSecond"] = bendStats.peakPerSecond;
+                bj["rmsCents"] = bendStats.rmsCents;
                 s["pitchBends"] = std::move (bj);
+            }
+            if (maxBendRms > 0.0 && bendStats.rmsCents > maxBendRms)
+            {
+                char buf[160];
+                std::snprintf (buf, sizeof (buf), "%s: pitch-bend RMS %.1f ct > %.1f ct", name.c_str(),
+                               bendStats.rmsCents, maxBendRms);
+                bendFailures.push_back (buf);
             }
             scenariosJson.push (std::move (s));
 
@@ -814,6 +858,22 @@ namespace
             }
         }
 
+        if (maxBendRms > 0.0)
+        {
+            Json bg = Json::object();
+            bg["maxRmsCents"] = maxBendRms;
+            bg["passed"] = bendFailures.empty();
+            report["bendGate"] = std::move (bg);
+            if (bendFailures.empty())
+                std::printf ("bend gate: PASS (pitch-bend RMS <= %.1f ct everywhere)\n", maxBendRms);
+            else
+            {
+                std::printf ("bend gate: FAIL\n");
+                for (const auto& f : bendFailures)
+                    std::printf ("  REGRESSION %s\n", f.c_str());
+            }
+        }
+
         int rc = kOk;
         if (args.has ("--report"))
         {
@@ -838,7 +898,7 @@ namespace
 
         if (rc != kOk)
             return rc;
-        return failures.empty() ? kOk : kRegression;
+        return failures.empty() && bendFailures.empty() ? kOk : kRegression;
     }
 
     //==========================================================================

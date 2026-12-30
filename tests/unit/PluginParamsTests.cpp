@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <set>
 
 using namespace m2m;
@@ -15,7 +16,7 @@ using namespace m2m::params;
 TEST_CASE ("PluginParams: IDs are unique and every one has a field", "[params]")
 {
     const auto& ids = pluginParamIds();
-    REQUIRE (ids.size() == 35 + 3 * drumSlots.size());
+    REQUIRE (ids.size() == 37 + 3 * drumSlots.size());
     REQUIRE (std::set<std::string> (ids.begin(), ids.end()).size() == ids.size());
 
     PluginParamValues v;
@@ -52,6 +53,10 @@ TEST_CASE ("PluginParams: defaults map to the engine defaults", "[params]")
     REQUIRE (! m.pitchBendEnabled);
     REQUIRE (m.pitchBendRange == md.pitchBendRange);
     REQUIRE (m.pitchBendDeadZoneCents == md.pitchBendDeadZoneCents);
+    REQUIRE (m.pitchBendMode == PitchBendMode::Follow);
+    REQUIRE (m.pitchBendMode == md.pitchBendMode);
+    REQUIRE (m.pitchBendVibrato == 1.0f);
+    REQUIRE (m.pitchBendVibrato == md.pitchBendVibrato);
 
     const auto b = toBeatboxParams (v);
     const BeatboxParams bd;
@@ -118,4 +123,26 @@ TEST_CASE ("PluginParams: pitch-bend parameters map and clamp", "[params][bend]"
     CHECK (m.pitchBendDeadZoneCents == 0.0f);
     setParam (v, id::melBendRange, 0.0f);
     CHECK (toMelodyParams (v).pitchBendRange == 1);
+}
+
+TEST_CASE ("PluginParams: bend mode and vibrato amount map and clamp", "[params][bend]")
+{
+    PluginParamValues v;
+    CHECK (v.melBendMode == 0.0f);
+    CHECK (v.melBendVibrato == 1.0f);
+    REQUIRE (setParam (v, id::melBendMode, 1.0f));
+    REQUIRE (setParam (v, id::melBendVibrato, 0.25f));
+    auto m = toMelodyParams (v);
+    CHECK (m.pitchBendMode == PitchBendMode::Hold);
+    CHECK (m.pitchBendVibrato == 0.25f);
+
+    setParam (v, id::melBendMode, 0.0f);
+    setParam (v, id::melBendVibrato, 7.0f);
+    m = toMelodyParams (v);
+    CHECK (m.pitchBendMode == PitchBendMode::Follow);
+    CHECK (m.pitchBendVibrato == 1.0f);
+    setParam (v, id::melBendVibrato, -1.0f);
+    CHECK (toMelodyParams (v).pitchBendVibrato == 0.0f);
+    setParam (v, id::melBendVibrato, std::nanf (""));
+    CHECK (toMelodyParams (v).pitchBendVibrato == 1.0f);
 }

@@ -102,7 +102,7 @@ private:
 
     ControlGroup detection { "Detection", colours::melody };
     ControlGroup notes { "Notes", colours::melody };
-    ControlGroup scale { "Scale & bend", colours::melody }; // + pitch-bend on/range (dead zone: Advanced)
+    ControlGroup scale { "Scale & bend", colours::melody }; // + pitch bend on/range/mode (dead zone, vibrato: Advanced)
     ControlGroup velocity { "Velocity & MIDI", colours::melody };
     ControlGroup advanced { "Advanced", colours::melody };
     ParamSlider* minHz = nullptr;
@@ -110,6 +110,7 @@ private:
     ParamSlider* hysteresis = nullptr;
     ParamSlider* minStable = nullptr;
     ParamSlider* bendRange = nullptr;
+    ParamCombo* bendMode = nullptr;
 
     juce::TextButton advancedButton { "Advanced" };
     std::array<int, 5> lastLayoutKey {};

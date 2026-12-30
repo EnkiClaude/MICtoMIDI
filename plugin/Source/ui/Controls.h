@@ -80,7 +80,8 @@ private:
     std::unique_ptr<APVTS::ComboBoxAttachment> attachment;
 };
 
-/** Titled panel that stacks ControlRows vertically. */
+/** Titled panel that stacks ControlRows vertically (hidden rows take no
+    space; call resized() after showing or hiding one). */
 class ControlGroup final : public juce::Component
 {
 public:
