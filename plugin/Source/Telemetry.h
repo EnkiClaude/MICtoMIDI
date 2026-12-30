@@ -53,6 +53,15 @@ struct TelemetryFrame
     int mode = 0;                // params::Mode
 };
 
+/** "Listen for key": the key detector's pitch-class histogram (seconds per
+    pitch class, C..B), sent ~10 times a second while listening (audio
+    thread -> UI). The UI estimates the key from it. */
+struct KeySnapshot
+{
+    std::array<double, 12> histogram {};
+    std::uint32_t generation = 0;  // listening session (startKeyListening() count)
+};
+
 /** One classified beatbox onset (audio thread -> UI). */
 struct HitTelemetry
 {

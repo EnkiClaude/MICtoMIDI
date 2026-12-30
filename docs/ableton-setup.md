@@ -157,6 +157,19 @@ say "Set by Stability" and show the values Stability is using. If you
 prefer to set them yourself, switch on **Manual** in Advanced: they show
 your own values again and Stability is ignored.
 
+## Listen for key: let MICtoMIDI find your key
+
+Scale snap helps most when the scale matches your song. If you are not
+sure of the key, press **Listen for key** (Melody page, *Scale & bend*)
+and sing a phrase or two of the song. The line below the button shows the
+key MICtoMIDI hears, how sure it is and the second guess, e.g. *A minor ·
+72 % (or C major)*; it updates while you sing. Press **Apply** to set
+Scale and Root to it (a pentatonic, blues or modal scale of the same kind
+is kept, only its root moves). Nothing changes until you press Apply, and
+listening never changes the notes being sent. A melody that dwells on its
+home note gives a clear answer; a plain scale run cannot tell C major from
+A minor (it shows a low percentage and the other key as the second guess).
+
 ## Pitch bend: let the synth follow your slides and vibrato
 
 Notes are steady on purpose. If you want the synth to follow the finer

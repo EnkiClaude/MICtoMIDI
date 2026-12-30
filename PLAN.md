@@ -256,7 +256,7 @@ core/                      # mictomidi_core — no JUCE
     audio/      Preprocessor, EnvelopeFollower, NoiseGate, Fft (wrapper)
     pitch/      YinDetector, MpmDetector, PitchSmoother, ScaleSnap
     onset/      OnsetDetector
-    melody/     NoteTracker, MelodyEngine
+    melody/     NoteTracker, MelodyEngine, KeyDetector (Listen for key)
     beatbox/    FeatureExtractor, RuleClassifier, CalibratedClassifier, BeatboxEngine
     midi/       MidiEvent, VelocityMapper, DrumMapping, GridDelay
 plugin/                    # JUCE AudioProcessor (instrument + sidechain), Editor, Params

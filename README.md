@@ -20,7 +20,10 @@ yet tried by many people: please send a take when something goes wrong
   Optional **pitch-bend output** (bend range 1–24 semitones, dead zone) so
   the synth follows slides and vibrato while the note holds (best with
   Note lock); a vibrato amount, and a *Hold* mode that keeps held notes
-  centred and bends only on deliberate slides. The
+  centred and bends only on deliberate slides. **Listen for key** (in
+  *Scale & bend*): sing a phrase and MICtoMIDI suggests the key it hears
+  (major or minor, with a confidence and the runner-up); *Apply* sets
+  Scale and Root, nothing changes before that. The
   window shows the detected note, Hz, cents, confidence and a scrolling
   pitch trace with the sent notes.
 - **Beatbox mode:** vocal percussion → General MIDI drums on channel 10

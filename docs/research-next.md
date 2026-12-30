@@ -96,6 +96,18 @@ first.
   reaches the target within X ms. Keep the message-rate bound (≤ 250/s).
 
 ### 3. Key detection / "Sing in notes" scale learning
+> **Status: done, suggest-only** (`m2m::KeyDetector`; *Listen for key* +
+> *Apply* in the plugin's *Scale & bend* group; `m2m-cli key`). Krumhansl–
+> Kessler correlation over a duration-weighted histogram of the engine's
+> unsnapped pitch while a note sounds, accumulated since the button was
+> pressed (no sliding window). Unit tests: all 24 keys from a tonal tune,
+> relative/parallel ambiguity (bare scale run → low confidence), confidence
+> vs. material, transposition, reset; ctest `m2m_cli_key_detect` on
+> generated melodies; an RT allocation check. Passive: every melody gate is
+> unchanged. Not done: custom scales (ScaleSnap has a fixed set; the "notes
+> held" are fitted to the smallest ScaleSnap scale containing them, shown
+> by `m2m-cli key` only, not in the UI) and a 24-key synthetic-audio gate.
+
 - **User value:** medium–high. Scale snap is our strongest fix for unsteady
   singers, but the user has to know the key. Dubler offers this; imitone
   had it on its roadmap.

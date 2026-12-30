@@ -408,6 +408,124 @@ void SteadinessPanel::resized()
 }
 
 //==============================================================================
+KeyFinderRow::KeyFinderRow (APVTS& s) : state (s)
+{
+    listenButton.setClickingTogglesState (false);
+    listenButton.setColour (juce::TextButton::buttonOnColourId, colours::melody);
+    listenButton.setTooltip ("Sing a phrase or two in your song's key: MICtoMIDI suggests the key it hears "
+                             "(major or minor). Nothing changes until you press Apply.");
+    listenButton.onClick = [this]
+    {
+        listening = ! listening;
+        if (listening)
+            haveSnapshot = false; // a new session: forget the old suggestion
+        if (onListenChanged)
+            onListenChanged (listening);
+        refresh();
+    };
+    applyButton.setTooltip ("Set Scale and Root to the suggested key. A pentatonic, blues or modal scale of "
+                            "the same kind (major / minor) is kept; only its root moves.");
+    applyButton.onClick = [this] { apply(); };
+    styleLabel (hint, 11.5f, colours::textFaint);
+    hint.setMinimumHorizontalScale (0.8f);
+    for (juce::Component* c : { (juce::Component*) &listenButton, (juce::Component*) &applyButton, (juce::Component*) &hint })
+        addAndMakeVisible (*c);
+    refresh();
+}
+
+void KeyFinderRow::update (bool isListening, const KeySnapshot* latest)
+{
+    bool changed = isListening != listening;
+    listening = isListening;
+    if (latest != nullptr)
+    {
+        estimate = KeyDetector::estimateFrom (latest->histogram);
+        haveSnapshot = true;
+        changed = true;
+    }
+    if (changed)
+        refresh();
+}
+
+void KeyFinderRow::refresh()
+{
+    listenButton.setToggleState (listening, juce::dontSendNotification);
+    listenButton.setButtonText (listening ? "Listening... (stop)" : "Listen for key");
+
+    const bool suggestion = haveSnapshot && estimate.valid;
+    applyButton.setEnabled (suggestion);
+
+    juce::String text;
+    juce::Colour colour = colours::textFaint;
+    if (suggestion)
+    {
+        const auto keyText = [] (Key k)
+        {
+            return juce::String (KeyDetector::rootName (k.root)) + " " + KeyDetector::modeName (k.scale);
+        };
+        text = keyText (estimate.key) + juce::String::fromUTF8 (" \xc2\xb7 ")
+               + juce::String (juce::roundToInt (estimate.confidence * 100.0f)) + " % (or " + keyText (estimate.runnerUp) + ")";
+        colour = estimate.confidence >= 0.35f ? colours::melody : colours::warn;
+    }
+    else if (listening)
+    {
+        text = "Sing a phrase in your key...";
+    }
+
+    const bool hintWas = hint.isVisible();
+    hint.setText (text, juce::dontSendNotification);
+    hint.setColour (juce::Label::textColourId, colour);
+    hint.setVisible (text.isNotEmpty());
+    if (hintWas != hint.isVisible())
+        if (auto* group = getParentComponent())
+            group->resized();
+}
+
+void KeyFinderRow::apply()
+{
+    using namespace m2m::params;
+    if (! (haveSnapshot && estimate.valid))
+        return;
+    const auto current = (Scale) juce::roundToInt (state.getRawParameterValue (id::melScale)->load());
+    const auto key = KeyDetector::keyToApply (current, estimate.key);
+    const auto set = [this] (const char* paramId, int index)
+    {
+        if (auto* p = state.getParameter (paramId))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) index));
+            p->endChangeGesture();
+        }
+    };
+    set (id::melScale, (int) key.scale);
+    set (id::melRoot, key.root);
+
+    // The key is chosen: stop listening (the suggestion stays visible).
+    if (listening)
+    {
+        listening = false;
+        if (onListenChanged)
+            onListenChanged (false);
+    }
+    refresh();
+}
+
+int KeyFinderRow::getPreferredHeight() const
+{
+    return rowHeight + (hint.isVisible() ? 15 : 0);
+}
+
+void KeyFinderRow::resized()
+{
+    auto r = getLocalBounds();
+    auto row = r.removeFromTop (rowHeight);
+    applyButton.setBounds (row.removeFromRight (juce::jlimit (44, 70, row.getWidth() / 3)));
+    row.removeFromRight (4);
+    listenButton.setBounds (row);
+    hint.setBounds (r);
+}
+
+//==============================================================================
 MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
 {
     using namespace m2m::params;
@@ -434,9 +552,10 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
 
     scale.add<ParamCombo> (state, id::melScale, "Scale", "Snap notes to a scale (Chromatic = nearest semitone)");
     scale.add<ParamCombo> (state, id::melRoot, "Root", "Root note of the scale");
-    scale.add<ParamSlider> (state, id::melTranspose, "Transpose", accent, "Shift the output in semitones");
-    // Pitch bend lives here (not in its own group) so the controls stay as
-    // tall as the Velocity column and the minimum size keeps its trace.
+    keyFinder = &scale.add<KeyFinderRow> (state);
+    // Pitch bend lives here (not in its own group) and Transpose in the
+    // Velocity & MIDI column (to make room for Listen for key) so the
+    // controls stay as tall as before and the minimum size keeps its trace.
     scale.add<ParamToggle> (state, id::melBendOn, "Pitch bend", accent,
                             "Also send pitch bend, so the synth follows your slides and vibrato while the note "
                             "stays put. Best with Note lock.");
@@ -456,6 +575,7 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
     velocity.add<ParamToggle> (state, id::velFixed, "Fixed velocity", accent);
     velocity.add<ParamSlider> (state, id::velFixedValue, "Fixed value", accent);
     velocity.add<ParamSlider> (state, id::melChannel, "Channel", accent, "MIDI channel for melody notes");
+    velocity.add<ParamSlider> (state, id::melTranspose, "Transpose", accent, "Shift the output in semitones");
 
     advanced.add<ParamToggle> (state, id::melManual, "Manual: use these, not Stability", accent,
                                "Off: the Stability control sets Hysteresis, Min stable and Min note (greyed out here). "

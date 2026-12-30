@@ -160,6 +160,47 @@ gated. The committed corpus is `tests/corpus/takes/` with
 `tests/baselines/corpus.json`; ctest (`m2m_cli_gate_corpus`) and CI run it
 only when the corpus has at least one take.
 
+### `key` — key detection (Listen for key)
+
+```
+m2m-cli key <in.wav|scenario> [--expect-key "A minor"] [--report r.json]
+            [--block N] [--sample-rate SR] [engine options]
+```
+
+Runs the melody engine on a WAV file (or a scenario by name) and feeds
+`m2m::KeyDetector` exactly like the plugin's *Listen for key*: after every
+engine block, the engine's smoothed (unsnapped) pitch while a note sounds,
+for the block's length. Prints the suggested key, its correlation and
+confidence, the runner-up, the same estimate from the emitted notes for
+comparison, the notes held long enough ("Sing in notes") with the
+ScaleSnap scale that fits them, and the pitch-class histogram:
+
+```
+$ m2m-cli key unsteady_melody_detached
+  key:        C major    r 0.803  confidence  66 %
+  runner-up:  E minor    r 0.607
+  from notes: C major    r 0.813  confidence  80 %
+  sung: 5.31 s; notes held: C D E G A -> fits C major pentatonic
+```
+
+`--expect-key` ("A minor", "Am", "F# major", "C"…) exits **6** unless the
+estimate is valid and names that key. Key detection is passive: it reads
+the engine's telemetry and never changes the notes (the gates are the same
+with it). ctest `m2m_cli_key_detect` runs it on generated WAVs
+(`major_scale_legato`, `unsteady_melody_detached`: C major) and on
+`unsteady_sustained` (A minor).
+
+How it works (`core/include/m2m/melody/KeyDetector.h`): a duration-weighted
+pitch-class histogram (full weight within 30 cents of a semitone, none at
+50) correlated with the 24 Krumhansl–Kessler key profiles (major and
+natural minor); the best wins. Confidence = margin × amount, with margin =
+(r_best − r_runner-up) / 0.15 and amount = seconds / 8, both clamped to
+0..1; a suggestion needs at least 1.5 s and three pitch classes. A bare
+scale run or a phrase that does not stress its tonic gives a low
+confidence, and the runner-up is then usually the relative (or parallel)
+key. No custom scales: ScaleSnap has a fixed set, so the "notes held" are
+mapped to the smallest ScaleSnap scale that contains them.
+
 ### Exit codes
 
 | code | meaning |
@@ -170,6 +211,7 @@ only when the corpus has at least one take.
 | 3 | the mode's engine is not available in this build |
 | 4 | metric regression against `--baseline` |
 | 5 | `take --expect-identical`: the replay differs from the detected MIDI |
+| 6 | `key --expect-key`: a different (or no) key was detected |
 
 ## Engines
 

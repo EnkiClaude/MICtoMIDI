@@ -55,6 +55,15 @@ MicToMidiEditor::MicToMidiEditor (MicToMidiProcessor& p)
         return err;
     };
     takePanel.onLayoutChanged = [this] { layoutTakePanel(); };
+
+    // Listen for key.
+    melodyPage.getKeyFinder().onListenChanged = [this] (bool on)
+    {
+        if (on)
+            processor.startKeyListening();
+        else
+            processor.stopKeyListening();
+    };
     addChildComponent (takePanel);
 
     // After the children exist, so they all receive lookAndFeelChanged().
@@ -144,6 +153,17 @@ void MicToMidiEditor::timerCallback()
     m2m::HitTelemetry h;
     while (processor.popHit (h))
         beatboxPage.addHit (h);
+
+    // Listen for key: keep the newest snapshot of the current session.
+    m2m::KeySnapshot k, latestKey;
+    bool gotKey = false;
+    while (processor.popKeySnapshot (k))
+        if (k.generation == processor.getKeyGeneration())
+        {
+            latestKey = k;
+            gotKey = true;
+        }
+    melodyPage.getKeyFinder().update (processor.isKeyListening(), gotKey ? &latestKey : nullptr);
 
     auto& state = processor.getState();
     const auto raw = [&state] (const char* paramId) { return state.getRawParameterValue (paramId)->load(); };

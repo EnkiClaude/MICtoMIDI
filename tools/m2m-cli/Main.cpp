@@ -12,9 +12,11 @@
 #include "m2m/test/WavIO.h"
 
 #include "m2m/beatbox/BeatboxEngine.h"
+#include "m2m/melody/KeyDetector.h"
 #include "m2m/melody/MelodyEngine.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +42,7 @@ namespace
         kNoEngine = 3,          // mode's engine not in this build
         kRegression = 4,        // baseline gate failed
         kMismatch = 5,          // take replay differs from the detected MIDI (--expect-identical)
+        kKeyMismatch = 6,       // key: detected key differs from --expect-key
     };
 
     //==========================================================================
@@ -61,6 +64,7 @@ namespace
     const std::set<std::string> kValueOptions {
         "--mode", "--truth", "--out", "--report", "--block", "--tolerance-ms",
         "--scenarios", "--baseline", "--write-baseline", "--sample-rate", "--format", "--max-bend-rms-cents",
+        "--expect-key",
     };
     const std::set<std::string> kFlags { "--help", "-h", "--quiet", "--dump-hits", "--verbose", "-v",
                                          "--expect-identical", "--write-truth", "--force" };
@@ -190,6 +194,10 @@ namespace
             "  m2m-cli corpus <dir> [--baseline b.json | --write-baseline b.json]\n"
             "              [--report r.json] [--tolerance-ms T]\n"
             "              score every take folder with a truth.json (regression gate)\n"
+            "  m2m-cli key <in.wav|scenario> [--expect-key \"A minor\"] [--report r.json]\n"
+            "              [--block N] [--sample-rate SR] [engine options]\n"
+            "              key detection (Listen for key): suggested key, runner-up,\n"
+            "              confidence and the notes sung (passive: notes unchanged)\n"
             "\n"
             "Engine options (run, eval):\n"
             "  --set key=value   override an engine parameter (repeatable)\n"
@@ -199,7 +207,8 @@ namespace
             "\n"
             "Exit codes: 0 ok, 1 I/O error, 2 usage error, 3 engine not available,\n"
             "            4 metric regression against --baseline,\n"
-            "            5 take replay differs from the detected MIDI (--expect-identical).\n",
+            "            5 take replay differs from the detected MIDI (--expect-identical),\n"
+            "            6 detected key differs from --expect-key.\n",
             kVersion);
     }
 
@@ -1308,6 +1317,204 @@ namespace
             return rc;
         return failures.empty() ? kOk : kRegression;
     }
+    //==========================================================================
+    // Key detection
+
+    std::string keyName (m2m::Key k)
+    {
+        return std::string (m2m::KeyDetector::rootName (k.root)) + " " + m2m::KeyDetector::modeName (k.scale);
+    }
+
+    /** "A minor", "a min", "F# major", "Bbm"... -> key; false if it does not parse. */
+    bool parseKey (const std::string& text, m2m::Key& out)
+    {
+        std::string t;
+        for (const char ch : text)
+            if (ch != ' ')
+                t += static_cast<char> (std::tolower (static_cast<unsigned char> (ch)));
+        if (t.empty())
+            return false;
+        static const int base[] { 9, 11, 0, 2, 4, 5, 7 }; // a..g
+        if (t[0] < 'a' || t[0] > 'g')
+            return false;
+        int pc = base[t[0] - 'a'];
+        std::size_t i = 1;
+        if (i < t.size() && (t[i] == '#' || t[i] == 's'))
+        {
+            ++pc;
+            ++i;
+        }
+        else if (i < t.size() && t[i] == 'b' && t.substr (i) != "b")
+        {
+            --pc;
+            ++i;
+        }
+        const auto rest = t.substr (i);
+        bool minor = false;
+        if (rest == "m" || rest == "min" || rest == "minor")
+            minor = true;
+        else if (! (rest.empty() || rest == "maj" || rest == "major"))
+            return false;
+        out = { minor ? m2m::Scale::NaturalMinor : m2m::Scale::Major, ((pc % 12) + 12) % 12 };
+        return true;
+    }
+
+    std::string pitchClassList (std::uint16_t mask)
+    {
+        std::string s;
+        for (int pc = 0; pc < 12; ++pc)
+            if ((mask >> pc) & 1u)
+                s += (s.empty() ? "" : " ") + std::string (m2m::KeyDetector::rootName (pc));
+        return s.empty() ? "-" : s;
+    }
+
+    Json keyEstimateJson (const m2m::KeyEstimate& e)
+    {
+        Json j = Json::object();
+        j["valid"] = e.valid;
+        j["key"] = keyName (e.key);
+        j["correlation"] = e.correlation;
+        j["runnerUp"] = keyName (e.runnerUp);
+        j["runnerUpCorrelation"] = e.runnerUpCorrelation;
+        j["confidence"] = e.confidence;
+        j["seconds"] = e.seconds;
+        return j;
+    }
+
+    int cmdKey (const Args& args)
+    {
+        Common c;
+        if (! parseCommon (args, c, false))
+            return kUsage;
+        c.mode = "melody";
+        if (args.positional.size() != 1)
+        {
+            std::fprintf (stderr, "error: key needs one input WAV file or scenario name\n");
+            return kUsage;
+        }
+        std::optional<m2m::Key> expected;
+        if (args.has ("--expect-key"))
+        {
+            m2m::Key k;
+            if (! parseKey (args.get ("--expect-key"), k))
+            {
+                std::fprintf (stderr, "error: --expect-key needs a key like \"A minor\" or \"F# major\"\n");
+                return kUsage;
+            }
+            expected = k;
+        }
+
+        int erc = kOk;
+        auto engine = engineOrComplain (c, erc);
+        if (engine == nullptr)
+            return erc;
+        auto* melody = dynamic_cast<m2m::MelodyEngine*> (engine.get());
+        if (melody == nullptr)
+            return kNoEngine;
+
+        // Input: a WAV file, else a scenario name.
+        const std::string input = args.positional[0];
+        std::vector<float> mono;
+        double sampleRate = c.sampleRate;
+        std::string err;
+        if (fs::exists (input))
+        {
+            WavData wav;
+            if (! readWav (input, wav, err))
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+            mono = mixToMono (wav);
+            sampleRate = wav.sampleRate;
+        }
+        else if (hasScenario (input))
+        {
+            auto sc = makeScenario (input, c.sampleRate);
+            mono = std::move (sc->audio);
+        }
+        else
+        {
+            std::fprintf (stderr, "error: '%s' is neither a file nor a scenario (see 'm2m-cli scenarios')\n", input.c_str());
+            return kIoError;
+        }
+
+        // Fed exactly like the plugin: after every engine block, the
+        // engine's (unsnapped) pitch while a note sounds, for the block's length.
+        m2m::KeyDetector fromPitch;
+        std::int64_t lastEnd = 0;
+        RunOptions ro;
+        ro.blockSize = c.blockSize;
+        ro.flushAtEnd = false;
+        ro.afterBlock = [&] (std::int64_t end)
+        {
+            const double secs = static_cast<double> (end - lastEnd) / sampleRate;
+            lastEnd = end;
+            fromPitch.addMelodyFrame (melody->currentPitchMidi(), melody->activeNote() >= 0, secs);
+        };
+        const auto result = runEngine (*engine, mono, sampleRate, ro);
+
+        // For comparison: the emitted notes (before transpose), by duration.
+        m2m::KeyDetector fromNotes;
+        const int transpose = melody->getParams().transpose;
+        for (const auto& n : result.notes)
+            fromNotes.addNote (n.midiNote - transpose, n.offsetSec - n.onsetSec);
+
+        const auto e = fromPitch.estimate();
+        const auto en = fromNotes.estimate();
+        const auto learned = fromPitch.learnedPitchClasses();
+        const auto fit = m2m::KeyDetector::fitScale (learned, fromPitch.histogram());
+
+        std::printf ("m2m-cli key: '%s' (%.2f s, %zu notes)\n", input.c_str(), result.durationSec(), result.notes.size());
+        if (! c.settings.empty())
+            std::printf ("  engine: %s\n", m2m::cli::describeEngine (c.mode, *engine).c_str());
+        std::printf ("  key:        %-10s r %.3f  confidence %3.0f %%%s\n", keyName (e.key).c_str(),
+                     static_cast<double> (e.correlation), 100.0 * static_cast<double> (e.confidence),
+                     e.valid ? "" : "  (not enough material)");
+        std::printf ("  runner-up:  %-10s r %.3f\n", keyName (e.runnerUp).c_str(), static_cast<double> (e.runnerUpCorrelation));
+        std::printf ("  from notes: %-10s r %.3f  confidence %3.0f %%\n", keyName (en.key).c_str(),
+                     static_cast<double> (en.correlation), 100.0 * static_cast<double> (en.confidence));
+        std::printf ("  sung: %.2f s; notes held: %s -> fits %s\n", e.seconds, pitchClassList (learned).c_str(),
+                     fit.scale == m2m::Scale::Off ? "chromatic only" : keyName (fit).c_str());
+        std::printf ("  histogram (s):");
+        for (int pc = 0; pc < 12; ++pc)
+            std::printf (" %s %.2f", m2m::KeyDetector::rootName (pc), fromPitch.histogram()[static_cast<std::size_t> (pc)]);
+        std::printf ("\n");
+
+        int rc = kOk;
+        if (expected)
+        {
+            const bool ok = e.valid && e.key == *expected;
+            std::printf ("  expected %s: %s\n", keyName (*expected).c_str(), ok ? "ok" : "MISMATCH");
+            if (! ok)
+                rc = kKeyMismatch;
+        }
+
+        if (args.has ("--report"))
+        {
+            Json report = reportHeader ("key", c);
+            report["input"] = input;
+            report["engine"] = m2m::cli::describeEngine (c.mode, *engine);
+            report["estimate"] = keyEstimateJson (e);
+            report["fromNotes"] = keyEstimateJson (en);
+            report["learnedPitchClasses"] = pitchClassList (learned);
+            report["fitScale"] = fit.scale == m2m::Scale::Off ? std::string ("chromatic") : keyName (fit);
+            Json hist = Json::array();
+            for (double v : fromPitch.histogram())
+                hist.push (v);
+            report["histogram"] = std::move (hist);
+            if (expected)
+                report["expected"] = keyName (*expected);
+            if (writeJsonFile (args.get ("--report"), report, err))
+                std::printf ("  wrote %s\n", args.get ("--report").c_str());
+            else
+            {
+                std::fprintf (stderr, "error: %s\n", err.c_str());
+                return kIoError;
+            }
+        }
+        return rc;
+    }
 }
 
 int main (int argc, char** argv)
@@ -1350,6 +1557,7 @@ int main (int argc, char** argv)
     if (cmd == "eval")      return cmdEval (args);
     if (cmd == "take")      return cmdTake (args);
     if (cmd == "corpus")    return cmdCorpus (args);
+    if (cmd == "key")       return cmdKey (args);
 
     std::fprintf (stderr, "error: unknown command '%s'\n", cmd.c_str());
     printUsage();
