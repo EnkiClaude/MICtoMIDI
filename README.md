@@ -16,7 +16,10 @@ yet tried by many people: please send a take when something goes wrong
   default, YIN as an option; note tracking with vibrato hysteresis,
   retrigger, scale snap, transpose, level-based velocity). For wavering
   voices: a **Stability** control (Loose ↔ Tight) and **Note lock** (one
-  note per sung syllable; pitch wobble never changes a held note). The
+  note per sung syllable; pitch wobble never changes a held note).
+  Optional **pitch-bend output** (bend range 1–24 semitones, dead zone) so
+  the synth follows slides and vibrato while the note holds (best with
+  Note lock). The
   window shows the detected note, Hz, cents, confidence and a scrolling
   pitch trace with the sent notes.
 - **Beatbox mode:** vocal percussion → General MIDI drums on channel 10

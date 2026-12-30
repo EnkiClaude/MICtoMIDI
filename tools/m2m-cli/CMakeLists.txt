@@ -26,6 +26,12 @@ if(M2M_BUILD_TESTS)
     add_test(NAME m2m_cli_gate_melody_lock
              COMMAND m2m-cli eval --mode melody --set follow=lock --tolerance-ms 100
                      --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody_lock.json)
+    # Pitch bend must not change the notes: the same baselines hold with it on.
+    add_test(NAME m2m_cli_gate_melody_bend
+             COMMAND m2m-cli eval --mode melody --set bend=on --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody.json)
+    add_test(NAME m2m_cli_gate_melody_lock_bend
+             COMMAND m2m-cli eval --mode melody --set follow=lock --set bend=on --set bendRange=12 --tolerance-ms 100
+                     --baseline ${PROJECT_SOURCE_DIR}/tests/baselines/melody_lock.json)
     # Real-take corpus gate (tests/corpus/takes/README.md): only when at
     # least one take has a truth.json, so an empty corpus keeps CI green.
     file(GLOB M2M_CORPUS_TRUTHS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/corpus/takes/*/truth.json")

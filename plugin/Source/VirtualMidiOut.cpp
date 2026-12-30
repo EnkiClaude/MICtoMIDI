@@ -60,9 +60,9 @@ void VirtualMidiOut::run()
                 e = slots[(size_t) scope.startIndex1];
             }
 
-            const auto msg = e.type == MidiEvent::Type::NoteOn
-                               ? juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity)
-                               : juce::MidiMessage::noteOff (e.channel, e.note);
+            const auto msg = e.type == MidiEvent::Type::NoteOn    ? juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity)
+                           : e.type == MidiEvent::Type::NoteOff   ? juce::MidiMessage::noteOff (e.channel, e.note)
+                                                                  : juce::MidiMessage::pitchWheel (e.channel, e.bend);
             port->sendMessageNow (msg);
         }
 

@@ -435,6 +435,13 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
     scale.add<ParamCombo> (state, id::melScale, "Scale", "Snap notes to a scale (Chromatic = nearest semitone)");
     scale.add<ParamCombo> (state, id::melRoot, "Root", "Root note of the scale");
     scale.add<ParamSlider> (state, id::melTranspose, "Transpose", accent, "Shift the output in semitones");
+    // Pitch bend lives here (not in its own group) so the controls stay as
+    // tall as the Velocity column and the minimum size keeps its trace.
+    scale.add<ParamToggle> (state, id::melBendOn, "Pitch bend", accent,
+                            "Also send pitch bend, so the synth follows your slides and vibrato while the note "
+                            "stays put. Best with Note lock.");
+    bendRange = &scale.add<ParamSlider> (state, id::melBendRange, "Bend range", accent,
+                                         "Pitch-bend range in semitones: set your synth's bend range to the same value");
 
     velocity.add<ParamSlider> (state, id::velSensitivity, "Sensitivity", accent,
                                "0 % = always the fixed velocity, 100 % = velocity follows how loud you are");
@@ -454,6 +461,8 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
                                "How long silence must last before a note ends");
     advanced.add<ParamSlider> (state, id::melRetrigSens, "Retrigger sens.", accent,
                                "How strong a re-attack must be to retrigger the same note");
+    advanced.add<ParamSlider> (state, id::melBendDeadZone, "Bend dead zone", accent,
+                               "Pitch bend: wobble smaller than this (cents) is not bent, so held notes stay in tune");
 
     for (auto* gr : { &detection, &notes, &scale, &velocity })
         addAndMakeVisible (*gr);
@@ -491,6 +500,9 @@ void MelodyPage::update (const NoteDisplay::State& s, double latencyMs, double s
     hysteresis->setLocked (! manual, why, (double) m.changeHysteresisCents);
     minStable->setLocked (! manual, why, (double) m.minStableMs);
     minNote->setLocked (! manual, why, (double) m.minNoteMs);
+
+    const bool bendOn = state.getRawParameterValue (id::melBendOn)->load() >= 0.5f;
+    bendRange->setHint (bendOn ? "Set your synth's bend range to match" : juce::String());
 
     // Hints appearing/disappearing change the groups' preferred heights:
     // re-lay out (the floating Advanced panel would be clipped otherwise).

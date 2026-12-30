@@ -59,6 +59,14 @@ std::vector<unsigned char> encodeMidiFile (const std::vector<TimedEvent>& events
         lastTick = tick;
 
         const auto ch = static_cast<unsigned char> ((std::clamp<int> (te.event.channel, 1, 16) - 1) & 0x0f);
+        if (te.event.type == MidiEvent::Type::PitchBend)
+        {
+            const int v = std::clamp<int> (te.event.bend, 0, MidiEvent::bendMax);
+            track.push_back (static_cast<unsigned char> (0xE0 | ch));
+            track.push_back (static_cast<unsigned char> (v & 0x7f));
+            track.push_back (static_cast<unsigned char> ((v >> 7) & 0x7f));
+            continue;
+        }
         const bool on = te.event.type == MidiEvent::Type::NoteOn;
         track.push_back (static_cast<unsigned char> ((on ? 0x90 : 0x80) | ch));
         track.push_back (static_cast<unsigned char> (te.event.note & 0x7f));
@@ -285,6 +293,10 @@ bool parseMidiFile (const std::vector<unsigned char>& bytes, MidiFileContents& o
                 ev.note = d1;
                 ev.velocity = on ? d2 : 0;
                 raw.push_back ({ tick, order++, ev });
+            }
+            else if (hi == 0xE0)
+            {
+                raw.push_back ({ tick, order++, MidiEvent::pitchBend ((c & 0x0f) + 1, d1 | (d2 << 7), 0) });
             }
         }
     }

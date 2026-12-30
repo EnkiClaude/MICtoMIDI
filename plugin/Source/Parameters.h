@@ -21,6 +21,8 @@ namespace m2m::params
     // 3: mel_follow, mel_stability, mel_manual. A version-2 session whose
     //    macro-controlled values (hysteresis, min stable, min note) differ
     //    from the defaults loads with mel_manual on, so it sounds the same.
+    // (mel_bend_* were added later without a bump: an older session simply
+    //  has no value for them and loads with pitch bend off, as it sounded.)
     inline constexpr int stateVersion = 3;
 
     /** "bb_kick_sens", "bb_kick_note", "bb_kick_on". */

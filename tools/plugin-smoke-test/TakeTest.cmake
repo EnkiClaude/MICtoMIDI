@@ -13,7 +13,7 @@ endfunction()
 file(REMOVE_RECURSE ${OUT})
 run(0 ${TAKE_TEST} ${OUT})
 
-foreach(take melody beatbox modeswitch)
+foreach(take melody bend beatbox modeswitch)
     # The offline engine must reproduce exactly what the plugin sent.
     run(0 ${CLI} take ${OUT}/${take} --expect-identical --report ${OUT}/${take}.report.json)
     foreach(f replay.mid)

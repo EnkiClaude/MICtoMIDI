@@ -106,6 +106,12 @@ namespace
             floatSetting<P> ("lockLeapSemitones", "lock: big-leap escape threshold (semitones, 0 = off)", &P::lockLeapSemitones),
             floatSetting<P> ("lockLeapMs", "lock: big-leap hold time (ms)", &P::lockLeapMs),
             floatSetting<P> ("lockRetriggerBoost", "lock: added to retriggerSensitivity", &P::lockRetriggerBoost),
+            { "bend", "pitch-bend output: on | off", [] (P& p, const std::string& v) { return parseBool (v, p.pitchBendEnabled); } },
+            { "bendRange", "pitch-bend range of the receiver (semitones, 1..24)", [] (P& p, const std::string& v)
+              { return parseIntValue (v, p.pitchBendRange) && p.pitchBendRange >= 1 && p.pitchBendRange <= 24; } },
+            floatSetting<P> ("bendDeadZoneCents", "pitch bend: deviation that stays centred (cents)", &P::pitchBendDeadZoneCents),
+            floatSetting<P> ("bendSmoothingMs", "pitch bend: one-pole smoothing (ms)", &P::pitchBendSmoothingMs),
+            floatSetting<P> ("bendAmount", "pitch bend: 0..1 scale", &P::pitchBendAmount),
         };
         return s;
     }
@@ -232,6 +238,18 @@ std::unique_ptr<m2m::IEngine> makeEngine (const std::string& mode, const EngineS
     return nullptr;
 }
 
+namespace
+{
+    std::string bendDescription (const MelodyParams& p)
+    {
+        char b[160];
+        std::snprintf (b, sizeof (b), " bend=on bendRange=%d bendDeadZoneCents=%g bendSmoothingMs=%g bendAmount=%g",
+                       p.pitchBendRange, static_cast<double> (p.pitchBendDeadZoneCents),
+                       static_cast<double> (p.pitchBendSmoothingMs), static_cast<double> (p.pitchBendAmount));
+        return b;
+    }
+}
+
 std::string describeEngine (const std::string& mode, const m2m::IEngine& engine)
 {
     char buf[512];
@@ -253,9 +271,12 @@ std::string describeEngine (const std::string& mode, const m2m::IEngine& engine)
             std::snprintf (lock, sizeof (lock), " lockSettleMs=%g lockLeapSemitones=%g lockLeapMs=%g lockRetriggerBoost=%g",
                            static_cast<double> (p.lockSettleMs), static_cast<double> (p.lockLeapSemitones),
                            static_cast<double> (p.lockLeapMs), static_cast<double> (p.lockRetriggerBoost));
-            return std::string (buf) + lock;
+            std::string r = std::string (buf) + lock;
+            if (p.pitchBendEnabled)
+                r += bendDescription (p);
+            return r;
         }
-        return buf;
+        return p.pitchBendEnabled ? std::string (buf) + bendDescription (p) : std::string (buf);
     }
     if (mode == "beatbox")
     {

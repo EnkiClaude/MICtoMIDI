@@ -121,7 +121,8 @@ Min note duration · Change hysteresis (cents) · Retrigger sensitivity ·
 Scale/key snap (Off, Chromatic, Major, Minor, …, Root) · Transpose (semitones/octaves) ·
 Velocity sensitivity · Velocity curve · Fixed-velocity option · MIDI channel.
 
-Later: pitch-bend output (configurable bend range), then MPE.
+Pitch-bend output (optional, configurable bend range and dead zone): done,
+see docs/m2m-cli.md "Pitch bend". Later: MPE.
 
 ---
 

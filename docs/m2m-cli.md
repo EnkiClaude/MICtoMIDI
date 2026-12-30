@@ -52,7 +52,9 @@ m2m-cli run --mode <trigger|melody|beatbox> in.wav [--truth t.json] [--out out.m
 sets `changeHysteresisCents`, `minStableMs`, `medianFrames`, `smoothingMs`,
 `minNoteMs` and `lockSettleMs` at once; later `--set` keys override single
 values), `lockSettleMs`, `lockLeapSemitones`, `lockLeapMs`,
-`lockRetriggerBoost`. Beatbox:
+`lockRetriggerBoost`, `bend` (`on` | `off`, pitch-bend output, see
+"Pitch bend"), `bendRange` (1..24 semitones), `bendDeadZoneCents`,
+`bendSmoothingMs`, `bendAmount` (0..1). Beatbox:
 `onset.sensitivity`, `onset.refractoryMs`, `onset.minLevelDb`,
 `analysisWindowMs`, `classifier` (`rules|calibrated`), `classifier.minScore`,
 `gateMs`, `velocityWindowMs`, `highPassHz`. An unknown key or a bad value is
@@ -296,6 +298,39 @@ note first, 60 false triggers/min); Lock 0.0 at 50 ms but 0.83 at 100 ms
 (5 of 6 notes right, ~85 ms late, no false triggers). Lock with a Tight
 Stability waits longer for every note, which only the 100 ms view rewards;
 so for Lock a low-to-default Stability is best, for Free a higher one.
+
+### Pitch bend (melody, `--set bend=on`)
+
+Optional pitch-bend output (plugin: *Pitch bend* / *Bend range* under
+*Scale & bend*, *Bend dead zone* in Advanced; parameters `mel_bend_on`,
+`mel_bend_range`, `mel_bend_deadzone`). Off by default, and it never
+changes the notes: the eval gates run a second time with it on against the
+same baselines (`m2m_cli_gate_melody_bend`, `m2m_cli_gate_melody_lock_bend`).
+
+- Bend = smoothed sung pitch − the tracker's note (after scale snap, before
+  transpose), in semitones → one-pole smoothing (`bendSmoothingMs`, 10 ms)
+  → soft dead zone (`bendDeadZoneCents`, 15: 0 below dz, a ramp from 0 to
+  2·dz between dz and 2·dz, exact beyond, so it is continuous and a long
+  slide still lands in tune) → × `bendAmount` → clamp to ±`bendRange`
+  → `8192 + d / range · 8192` (0..16383) on the melody channel.
+- Thinning: at most one message per 4 ms (two 2 ms hops) and only when the
+  value moved by ≥ 1 cent (or reached centre / a limit). Unvoiced frames
+  hold the last value.
+- Centre (8192) is sent right before every NoteOn at the same sample
+  offset when the last bend was not centre (or after reset), 250 ms after a
+  NoteOff if no note followed (the synth's release keeps its pitch instead
+  of jumping), after the NoteOff of `flush()` (bypass, stop, mode switch),
+  at the next block after `reset()`, and once when bend is turned off while
+  bent.
+- Message rate (eval, all melody scenarios, bend on): the busiest second
+  is 199 messages (Free) / 197 (Lock) on `vibrato` / `tremolo_vibrato`
+  (~140/s mean there), ~60/s on drifting voices, 1 per note on steady
+  notes. Unit test bound: ≤ 250/s on 5–7 Hz vibrato up to ±70 ct
+  (measured ~190–240/s). Without the 4 ms limit a 6 Hz ±50 ct vibrato sent
+  ~335/s.
+- `eval` prints `pitch bends: N (X/s mean, Y in the busiest second)` per
+  scenario when bends were sent (report: `"pitchBends"`). Takes replay
+  bends sample-exactly (`m2m-cli take --expect-identical`).
 
 ### Low voices (melody latency)
 
@@ -569,7 +604,7 @@ exists):
 |------|----------|
 | `take.wav` | mono 32-bit float WAV at the session sample rate: the analysis input exactly as the engine saw it (inputs summed to mono, after input gain) |
 | `detected.mid` | every MIDI event the plugin sent during the take, format 1, 120 bpm, 960 ppq |
-| `detected_events.csv` | the same events with exact sample positions: `sample,type,channel,note,velocity` (`type` = `on`/`off`) |
+| `detected_events.csv` | the same events with exact sample positions: `sample,type,channel,note,velocity` (`type` = `on`/`off`/`bend`; a `bend` row has note 0 and the 14-bit pitch-bend value, 8192 = centre, in the last column) |
 | `take.json` | metadata (below) |
 | `README.txt` | "Describe what you sang and what went wrong in take.json → notes, then zip this folder and send it." |
 | `replay.mid`, `truth.json` | written later by `m2m-cli take` |

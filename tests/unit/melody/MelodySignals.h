@@ -146,6 +146,7 @@ struct AbsEvent
     MidiEvent::Type type;
     int channel, note, velocity;
     std::int64_t time;
+    int bend = MidiEvent::bendCentre; // PitchBend only
 
     bool operator== (const AbsEvent&) const = default;
 };
@@ -167,7 +168,7 @@ inline std::vector<AbsEvent> runEngine (IEngine& engine, const std::vector<float
         buf.clear();
         engine.process (signal.data() + pos, len, buf);
         for (const auto& e : buf)
-            events.push_back ({ e.type, e.channel, e.note, e.velocity, pos + e.sampleOffset });
+            events.push_back ({ e.type, e.channel, e.note, e.velocity, pos + e.sampleOffset, e.bend });
         pos += len;
     }
 
@@ -176,7 +177,7 @@ inline std::vector<AbsEvent> runEngine (IEngine& engine, const std::vector<float
         buf.clear();
         engine.flush (buf, 0);
         for (const auto& e : buf)
-            events.push_back ({ e.type, e.channel, e.note, e.velocity, total });
+            events.push_back ({ e.type, e.channel, e.note, e.velocity, total, e.bend });
     }
     return events;
 }
@@ -202,6 +203,8 @@ inline bool monophonicInvariantsHold (const std::vector<AbsEvent>& ev)
             return false;
         last = e.time;
 
+        if (e.type == MidiEvent::Type::PitchBend)
+            continue;
         if (e.type == MidiEvent::Type::NoteOn)
         {
             if (sounding >= 0 || e.velocity < 1)
