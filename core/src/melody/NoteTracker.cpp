@@ -167,6 +167,19 @@ int NoteTracker::approachOf (float median, std::int64_t now) const noexcept
     return rise >= fall ? 1 : -1;
 }
 
+bool NoteTracker::pendingInsideVibrato (float centre, float extent) const noexcept
+{
+    // Every pitch since Pending began lies inside the vibrato band.
+    const float band = extent + kVibLeapMargin;
+    for (int i = 0; i < lockCount; ++i)
+    {
+        const auto k = static_cast<std::size_t> (i);
+        if (lockTimes[k] >= lockSince && std::abs (lockPitches[k] - centre) > band)
+            return false;
+    }
+    return true;
+}
+
 void NoteTracker::lockPush (std::int64_t t, float pitch) noexcept
 {
     lockPitches[static_cast<std::size_t> (lockWrite)] = pitch;
@@ -489,9 +502,11 @@ int NoteTracker::processLock (const TrackerFrame& f, bool usable, bool levelOn, 
         approachSign = 0;
         vibratoSeen = false;
         vibTentative = false;
-        if (vib.present (t))
+        if (vib.present (t) && pendingInsideVibrato (vib.centre(), vib.extent()))
         {
             // Vibrato already running (a re-articulation inside it): its centre.
+            // (Not when the pitch since the onset left the vibrato band: those
+            // extrema belong to the previous note, the new one is elsewhere.)
             median = vib.centre();
             vibratoSeen = true;
             vibPresentTime = t;
