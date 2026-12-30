@@ -35,6 +35,9 @@ yet tried by many people: please send a take when something goes wrong
   fully Tight about 28 ms, or 38 ms with Note lock), Beatbox about 19 ms.
   These are the values `latencySamples()` reports; they do not depend on
   the sample rate or the host's buffer size (the buffer adds its own delay).
+- **CPU:** about 0.55 % of one core for Melody and 0.3 % for Beatbox at
+  48 kHz, any block size (`m2m-cli bench`, see
+  [docs/audit-2026-12.md](docs/audit-2026-12.md)).
 - **Record take:** one click records what MICtoMIDI hears and the MIDI it
   sends to `~/Music/MICtoMIDI Takes/`, to send in when something goes wrong;
   `m2m-cli take` replays a take exactly and `m2m-cli corpus` turns corrected
