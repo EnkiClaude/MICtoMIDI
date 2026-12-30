@@ -67,13 +67,16 @@ yet. Manual checklist: [docs/phase1-ableton-test.md](docs/phase1-ableton-test.md
 
 ## Using it
 
-**Install on a Mac:** download **MICtoMIDI-macOS-installer-unsigned** from the
-latest CI run's *Artifacts* on GitHub and open the `.pkg` with
+**Install on a Mac:** download `MICtoMIDI-<version>-macOS-universal.pkg` from
+the latest [release](https://github.com/EnkiClaude/MICtoMIDI/releases)
+(or **MICtoMIDI-macOS-installer-unsigned** from a CI run's *Artifacts* for
+an in-between build) and open the `.pkg` with
 **right-click → Open** (it isn't signed yet). Details:
 [docs/ableton-setup.md](docs/ableton-setup.md#installing-mac).
 
-**Install on Windows:** download **MICtoMIDI-windows-x64** from the latest
-CI run's *Artifacts*, copy the `MICtoMIDI.vst3` folder to
+**Install on Windows:** download `MICtoMIDI-<version>-windows-x64.zip` from
+the latest [release](https://github.com/EnkiClaude/MICtoMIDI/releases) (or
+**MICtoMIDI-windows-x64** from a CI run's *Artifacts*), copy the `MICtoMIDI.vst3` folder to
 `C:\Program Files\Common Files\VST3\` and/or run `MICtoMIDI.exe` (see
 `INSTALL.txt` inside; it isn't signed, so SmartScreen asks: *More info → Run
 anyway*). Details: [docs/ableton-setup.md](docs/ableton-setup.md#installing-windows).
@@ -141,6 +144,13 @@ needs `-C Release`. CI uploads `MICtoMIDI-windows-x64` (the `.vst3` folder,
 the `.exe` and `INSTALL.txt`).
 
 Build outputs: `build/plugin/MICtoMIDI_artefacts/Release/{VST3,AU,Standalone}/`.
+
+### Releases
+
+Pushing a version tag `vX.Y.Z` that matches `project(MICtoMIDI VERSION X.Y.Z)`
+runs the full CI and, when every job is green, the `release` job attaches
+the Mac `.pkg`, the Mac zip, the Windows zip and `SHA256SUMS.txt` to the
+GitHub release for that tag (it creates a draft if there is none yet).
 
 ### macOS installer
 

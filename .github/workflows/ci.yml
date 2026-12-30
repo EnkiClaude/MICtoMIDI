@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main, 'claude/**']
+    tags: ['v*']       # a version tag also attaches the Mac/Windows builds to its release (job "release")
   pull_request:
   workflow_dispatch:   # "Run workflow" button in the Actions tab
 
@@ -252,3 +253,44 @@ jobs:
           name: windows-gate-compare
           path: build/cmp/
           if-no-files-found: ignore
+
+  release:
+    # On a version tag (v1.2.3) only: after every other job is green, attach
+    # the Mac installer, the Mac zip and the Windows zip to the GitHub release
+    # for that tag (created as a draft if it doesn't exist yet; an existing
+    # release, draft or published, keeps its title and notes).
+    name: Attach builds to the release (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [core, core-clang, plugin-linux, plugin-macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tag matches the project version
+        run: |
+          VERSION=$(sed -n 's/^project(MICtoMIDI VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          test "$TAG" = "v$VERSION" || { echo "tag $TAG does not match project version $VERSION"; exit 1; }
+      - uses: actions/download-artifact@v7
+        with:
+          path: dl
+      - name: Name the files
+        run: |
+          mkdir out
+          cp dl/MICtoMIDI-macOS-installer-unsigned/*.pkg "out/MICtoMIDI-$VERSION-macOS-universal.pkg"
+          cp dl/MICtoMIDI-macOS-universal-unsigned/MICtoMIDI-macOS-universal-unsigned.zip "out/MICtoMIDI-$VERSION-macOS-universal.zip"
+          mv dl/MICtoMIDI-windows-x64 "MICtoMIDI-$VERSION-windows-x64"
+          zip -qr "out/MICtoMIDI-$VERSION-windows-x64.zip" "MICtoMIDI-$VERSION-windows-x64"
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -l out
+      - name: Upload to the release
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "MICtoMIDI $VERSION" --notes "Builds for $TAG (unsigned)."
+          fi
+          gh release upload "$TAG" out/* --clobber
