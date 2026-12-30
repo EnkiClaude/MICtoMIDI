@@ -97,8 +97,26 @@ void Fft::butterflies (float* re, float* im) const noexcept
         // Twiddles of this stage, contiguous: e^{-2 pi i k / len}, k < half.
         const float* wr = stageRe.data() + (half - 1);
         const float* wi = stageIm.data() + (half - 1);
-        for (int start = 0; start < m; start += len)
-            butterflyRun (re + start, im + start, re + start + half, im + start + half, wr, wi, half);
+        if (half < 4)
+        {
+            // Short groups: plain loop (no vector set-up per group).
+            for (int start = 0; start < m; start += len)
+                for (int k = 0; k < half; ++k)
+                {
+                    const int a = start + k, b = a + half;
+                    const float xr = re[b] * wr[k] - im[b] * wi[k];
+                    const float xi = re[b] * wi[k] + im[b] * wr[k];
+                    re[b] = re[a] - xr;
+                    im[b] = im[a] - xi;
+                    re[a] += xr;
+                    im[a] += xi;
+                }
+        }
+        else
+        {
+            for (int start = 0; start < m; start += len)
+                butterflyRun (re + start, im + start, re + start + half, im + start + half, wr, wi, half);
+        }
     }
 }
 
