@@ -59,8 +59,8 @@ PitchEstimate MpmDetector::detect (const float* window, int numSamples) noexcept
     auto& fft = ffts.get (n + maxLag);
     const int L = fft.size();
 
-    std::fill (padX.begin(), padX.begin() + L, 0.0f);
     std::copy (x, x + n, padX.begin());
+    std::fill (padX.begin() + n, padX.begin() + L, 0.0f);
     fft.forward (padX.data(), xRe.data(), xIm.data());
 
     for (int k = 0; k <= L / 2; ++k)

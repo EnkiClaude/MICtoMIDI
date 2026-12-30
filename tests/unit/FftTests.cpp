@@ -141,6 +141,41 @@ TEST_CASE ("Fft: inverse (forward (x)) == x and Parseval holds")
     REQUIRE_THAT (freqEnergy, WithinRel (timeEnergy, 1e-4));
 }
 
+TEST_CASE ("Fft: forward matches a direct DFT at every size, inverse round-trips")
+{
+    // Covers every stage shape of the butterflies (the short-group loop for
+    // the first two stages, the vectorisable runs after) and tiny sizes.
+    const int n = GENERATE (2, 4, 8, 16, 32, 64, 256, 2048);
+    CAPTURE (n);
+    m2m::Fft fft;
+    fft.prepare (n);
+
+    std::mt19937 rng (99u + static_cast<unsigned> (n));
+    std::uniform_real_distribution<float> dist (-1.0f, 1.0f);
+    std::vector<float> x (sz (n)), y (sz (n)), re (sz (n / 2 + 1)), im (sz (n / 2 + 1));
+    for (auto& v : x)
+        v = dist (rng);
+
+    fft.forward (x.data(), re.data(), im.data());
+    double maxErr = 0.0;
+    for (int k = 0; k <= n / 2; ++k)
+    {
+        double dr = 0.0, di = 0.0;
+        for (int t = 0; t < n; ++t)
+        {
+            const double a = -2.0 * std::numbers::pi * static_cast<double> (k) * t / n;
+            dr += x[sz (t)] * std::cos (a);
+            di += x[sz (t)] * std::sin (a);
+        }
+        maxErr = std::max ({ maxErr, std::abs (dr - re[sz (k)]), std::abs (di - im[sz (k)]) });
+    }
+    REQUIRE (maxErr < 1e-4 * std::sqrt (static_cast<double> (n)));
+
+    fft.inverse (re.data(), im.data(), y.data());
+    for (int i = 0; i < n; ++i)
+        REQUIRE_THAT (y[sz (i)], WithinAbs (x[sz (i)], 1e-5));
+}
+
 TEST_CASE ("makeHann: periodic Hann window")
 {
     std::vector<float> w (8);

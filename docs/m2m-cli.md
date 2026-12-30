@@ -201,6 +201,31 @@ confidence, and the runner-up is then usually the relative (or parallel)
 key. No custom scales: ScaleSnap has a fixed set, so the "notes held" are
 mapped to the smallest ScaleSnap scale that contains them.
 
+### `bench` — CPU per block
+
+```
+m2m-cli bench [--configs melody-free,melody-lock,melody-lock-bend,beatbox]
+              [--blocks 64,128,512] [--repeat N] [--scenarios a,b,c]
+              [--sample-rate SR] [--report r.json] [--set key=value ...]
+```
+
+Times every `process()` call of a fresh engine on every scenario of the
+mode (all 29 melody or 17 beatbox scenarios by default, ~196 s / ~90 s of
+audio) for each block size, and prints the CPU load (process time / audio
+time, one core), the mean, 99th-percentile and worst block time in µs
+(best of `--repeat` runs, default 3) and a hash of the output: every event
+with its absolute sample position, plus the engine telemetry after each
+block (melody pitch, confidence, level, bend; beatbox level and every
+`HitInfo` with its features). The hash depends on the block size (the
+telemetry is per block) but not on the machine: use it to check that an
+optimisation leaves the output bit-identical. Configurations:
+`melody-free` (defaults), `melody-lock` (`follow=lock`),
+`melody-lock-bend` (`follow=lock bend=on bendMode=hold bendVibrato=0.5`)
+and `beatbox` (rule classifier). Wall-clock numbers are informational and
+never gated; exit code 5 if the hash differs between repeats. ctest
+`m2m_cli_bench_smoke` runs a short one. Numbers from the last audit:
+[audit-2026-12.md](audit-2026-12.md).
+
 ### Exit codes
 
 | code | meaning |
@@ -210,7 +235,7 @@ mapped to the smallest ScaleSnap scale that contains them.
 | 2 | usage error (bad option, unknown mode or scenario) |
 | 3 | the mode's engine is not available in this build |
 | 4 | metric regression against `--baseline` |
-| 5 | `take --expect-identical`: the replay differs from the detected MIDI |
+| 5 | `take --expect-identical`: the replay differs from the detected MIDI; `bench`: output differs between repeats |
 | 6 | `key --expect-key`: a different (or no) key was detected |
 
 ## Engines

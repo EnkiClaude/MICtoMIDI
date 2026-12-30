@@ -24,8 +24,9 @@ signal through a **sidechain input**, and a second MIDI track picks up its outpu
 app with a virtual MIDI port works with any DAW and needs no routing tricks.
 Phase 1 checks that both routes work before any DSP is written.
 
-> Windows has no built-in virtual MIDI port API. The Windows standalone app will
-> need loopMIDI or Windows MIDI Services. That decision is deferred to the Windows port.
+> Windows has no built-in virtual MIDI port API. The Windows standalone app
+> sends to a loopMIDI port chosen as its MIDI output (decided in the Windows
+> port; see README); the VST3 needs nothing extra.
 
 ---
 
@@ -41,7 +42,7 @@ Phase 1 checks that both routes work before any DSP is written.
             └──────────────────────────────────────────────┘
                  ▲                ▲                 ▲
                  │                │                 │
-         plugin/ (JUCE)    standalone/ (JUCE)   tools/m2m-cli
+         plugin/ (JUCE)    plugin/ Standalone   tools/m2m-cli
          VST3 + AU          virtual MIDI port    WAV → MIDI + metrics
 ```
 
@@ -235,7 +236,7 @@ Channel default: 10.
    reports note precision/recall/F1 (onset tolerance 50 ms), pitch accuracy, octave
    error rate, onset/offset timing error, false triggers per minute, drum
    confusion matrix, and the average processing time per block.
-5. **Plugin validation:** pluginval (strictness ≥ 5) in CI, and manual checks in
+5. **Plugin validation:** pluginval (strictness 10) in CI, and manual checks in
    Ableton Live (instrument + sidechain route).
 
 ### Regression gate
@@ -253,20 +254,23 @@ cmake/                     # JUCE fetch (CPM/FetchContent), warnings, sanitizers
 core/                      # mictomidi_core — no JUCE
   include/m2m/…
   src/
-    audio/      Preprocessor, EnvelopeFollower, NoiseGate, Fft (wrapper)
+    audio/      Preprocessor, EnvelopeFollower, Fft (own radix-2 real FFT)
     pitch/      YinDetector, MpmDetector, PitchSmoother, ScaleSnap
     onset/      OnsetDetector
     melody/     NoteTracker, MelodyEngine, KeyDetector (Listen for key)
     beatbox/    FeatureExtractor, RuleClassifier, CalibratedClassifier, BeatboxEngine
-    midi/       MidiEvent, VelocityMapper, DrumMapping, GridDelay
-plugin/                    # JUCE AudioProcessor (instrument + sidechain), Editor, Params
-standalone/                # JUCE app, virtual MIDI output
+    midi/       MidiEvent, VelocityMapper, DrumMapping (GridDelay: Phase 8, not built)
+plugin/                    # JUCE AudioProcessor (instrument + sidechain), Editor, Params;
+                           # the Standalone format is the app with the virtual MIDI output
 tools/m2m-cli/             # offline WAV → MIDI + metrics
 tests/
   unit/                    # Catch2
-  synth/                   # synthetic signal generators + tests
-  corpus/                  # manifest + ground truth (audio via LFS/external)
-.github/workflows/         # linux: core+tests+cli; macos: plugin build + pluginval
+  rt/                      # real-time safety (no allocation in process)
+  support/                 # signal generators, scenarios, metrics, WAV/MIDI/JSON I/O
+  baselines/               # regression-gate baselines (m2m-cli eval)
+  corpus/takes/            # real takes with corrected truth (regression gate)
+.github/workflows/         # Linux core (gcc, clang), Linux plugin, macOS, Windows:
+                           # tests, gates, smoke tests, pluginval
 ```
 
 FFT: start with JUCE-free code in the core library (e.g. a small radix-2 FFT, or
@@ -318,6 +322,10 @@ behind the same wrapper.
 ### Phase 9 — Latency + CPU optimization
 - Profile; tune hop and window sizes; vDSP; consider a worker thread only if needed.
 - **Done when:** latency targets in §3 are met; < 5 % of one core at 48 kHz / 128 samples.
+- Status: CPU met by a wide margin. `m2m-cli bench` (Linux x86-64 runner,
+  all scenarios): Melody ~0.55 %, Beatbox ~0.27 % of one core at 48 kHz in
+  any block size (docs/audit-2026-12.md). Latency: Melody ~18 ms (Note lock
+  ~23), Beatbox ~19 ms.
 
 ### Phase 10 — Packaging
 - macOS code signing + notarization, installer, Windows build (+ decision on the

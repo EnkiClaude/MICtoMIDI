@@ -121,7 +121,9 @@ struct MelodyParams
     +/-50 ct vibrato gives ~250 messages/s, a steady note almost none. Unvoiced frames hold the
     last bend. A centre bend is sent right before a NoteOn (same offset)
     whenever the last bend sent was not centre or the receiver's state is
-    unknown (first note after reset/prepare). A NoteOff keeps the bend for
+    unknown (no bend sent yet by this engine, or the channel changed;
+    reset()/prepare() keep what was sent, so a receiver left centred is
+    not recentred again). A NoteOff keeps the bend for
     250 ms (the synth's release tail keeps its pitch instead of jumping),
     then a centre is sent if no note started; a NoteOn recentres first anyway.
     flush() recentres after its NoteOff; reset()/prepare() recentre at the
