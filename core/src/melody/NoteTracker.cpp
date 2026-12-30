@@ -26,9 +26,10 @@ namespace
     constexpr float kLockSettleMinMs = 5.0f, kLockSettleMaxMs = 150.0f;
 }
 
-void NoteTracker::prepare (double sampleRate) noexcept
+void NoteTracker::prepare (double sampleRate, int hopSamples) noexcept
 {
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+    hop = std::max (0, hopSamples);
     updateDerived();
     reset();
 }
@@ -46,18 +47,29 @@ std::int64_t NoteTracker::msToSamples (float ms) const noexcept
     return static_cast<std::int64_t> (std::llround (static_cast<double> (ms) * 0.001 * sr));
 }
 
+std::int64_t NoteTracker::msToFrameSamples (float ms) const noexcept
+{
+    const auto samples = msToSamples (ms);
+    if (hop <= 0)
+        return samples;
+    // Waits measured between frame times: round to the nearest whole number of
+    // frames, so 10 ms at 44.1 kHz (441 samples) waits 5 hops of 88, not 6.
+    const auto h = static_cast<std::int64_t> (hop);
+    return (samples + h / 2) / h * h;
+}
+
 void NoteTracker::updateDerived() noexcept
 {
     minNoteSamples   = msToSamples (params.minNoteMs);
-    minStableSamples = msToSamples (params.minStableMs);
+    minStableSamples = msToFrameSamples (params.minStableMs);
     releaseSamples   = msToSamples (params.releaseMs);
-    attackSamples    = msToSamples (params.attackWindowMs);
+    attackSamples    = msToFrameSamples (params.attackWindowMs);
     onsetLatchSamples = msToSamples (kOnsetLatchMs);
     const float cents = std::isfinite (params.changeHysteresisCents) ? params.changeHysteresisCents : 60.0f;
     hysteresisSemis = std::clamp (cents, 1.0f, 1200.0f) / 100.0f;
 
     const float settle = std::isfinite (params.lockSettleMs) ? params.lockSettleMs : 40.0f;
-    lockSettleSamples  = msToSamples (std::clamp (settle, kLockSettleMinMs, kLockSettleMaxMs));
+    lockSettleSamples  = msToFrameSamples (std::clamp (settle, kLockSettleMinMs, kLockSettleMaxMs));
     lockMaxWaitSamples = lockSettleSamples + msToSamples (kLockMaxExtraMs);
     lockLeapSamples    = msToSamples (std::isfinite (params.lockLeapMs) ? std::clamp (params.lockLeapMs, 0.0f, 1000.0f) : 80.0f);
     lockLeapSemis      = std::isfinite (params.lockLeapSemitones) ? std::clamp (params.lockLeapSemitones, 0.0f, 48.0f) : 0.0f;
@@ -69,6 +81,7 @@ void NoteTracker::reset() noexcept
     note = -1;
     candidate = -1;
     candidateSince = 0;
+    pendingSince = 0;
     noteOnTime = 0;
     releaseSince = -1;
     attackStart = -1;
@@ -78,6 +91,8 @@ void NoteTracker::reset() noexcept
     activeMaxDb = activeDipDb = kSilentDb;
     peakWrite = 0;
     peakCount = 0;
+    rawWrite = 0;
+    rawCount = 0;
     lockClear();
     lockSince = 0;
     leapSince = -1;
@@ -137,6 +152,22 @@ bool NoteTracker::withinBand (float pitch, int centre) const noexcept
     return std::abs (pitch - static_cast<float> (centre)) <= hysteresisSemis;
 }
 
+std::int64_t NoteTracker::rawRunStart (int c, std::int64_t t) const noexcept
+{
+    // The newest entry is the current frame (time t). Walk back while the raw
+    // pitch stays in the band: the median smoother delays a clean step by up
+    // to half its length, but the pitch was already there.
+    std::int64_t since = t;
+    for (int i = 0; i < rawCount; ++i)
+    {
+        const auto k = static_cast<std::size_t> ((rawWrite - 1 - i + rawHistory) % rawHistory);
+        if (! withinBand (rawPitches[k], c))
+            break;
+        since = std::min (since, rawTimes[k]);
+    }
+    return since;
+}
+
 float NoteTracker::recentPeakDb (std::int64_t t) const noexcept
 {
     float peak = kSilentDb;
@@ -191,6 +222,19 @@ int NoteTracker::process (const TrackerFrame& f, TrackerEvent* out) noexcept
     const bool usable = f.voiced && f.confidence >= params.confidenceThreshold;
     const bool levelOn = f.levelDb >= params.onThresholdDb;
     const bool levelLost = f.levelDb < params.offThresholdDb;
+
+    // Raw pitch run (consecutive usable frames) for the stability timer.
+    if (usable)
+    {
+        rawPitches[static_cast<std::size_t> (rawWrite)] = f.rawPitch > 0.0f ? f.rawPitch : f.pitch;
+        rawTimes[static_cast<std::size_t> (rawWrite)] = t;
+        rawWrite = (rawWrite + 1) % rawHistory;
+        rawCount = std::min (rawCount + 1, rawHistory);
+    }
+    else
+    {
+        rawCount = 0;
+    }
 
     // Attack window start: an amplitude onset, or the level crossing the
     // on-threshold after having been below the off-threshold.
@@ -256,6 +300,7 @@ int NoteTracker::process (const TrackerFrame& f, TrackerEvent* out) noexcept
             st = State::Pending;
             candidate = snapper.snap (f.pitch);
             candidateSince = t;
+            pendingSince = t;
             tryNoteOn();
             break;
         }
@@ -275,7 +320,7 @@ int NoteTracker::process (const TrackerFrame& f, TrackerEvent* out) noexcept
                 if (c != candidate)
                 {
                     candidate = c;
-                    candidateSince = t;
+                    candidateSince = std::max (rawRunStart (c, t), pendingSince);
                 }
             }
             tryNoteOn();
@@ -313,6 +358,7 @@ int NoteTracker::process (const TrackerFrame& f, TrackerEvent* out) noexcept
                 out[count++] = { false, note, kSilentDb, t };
                 candidate = withinBand (f.pitch, note) ? note : snapper.snap (f.pitch);
                 candidateSince = t;
+                pendingSince = t;
                 note = -1;
                 st = State::Pending;
                 startAttack (latchedOnset);

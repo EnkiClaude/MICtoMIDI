@@ -79,7 +79,7 @@ Select **Melody**. Track 3: a simple synth.
 - [ ] Change **Channel** to 2: track 3 still plays if it listens to all channels
       (and stops if you set track 3 to channel 1 only).
 - [ ] Move **Min freq** from 80 Hz to 150 Hz: the latency readout in the header
-      (and under the slider) goes down a little (about 22 → 19 ms).
+      (and under the slider) goes down a little (about 18 → 16 ms).
 - [ ] Open **Advanced**: Hysteresis, Min stable (and Min note under Notes) are
       greyed out, say "Set by Stability" and show the values Stability uses
       (move Stability: they follow). Switch on **Manual**: they become
@@ -154,8 +154,8 @@ Select **Beatbox**. Track 3: a **Drum Rack** (any kit).
    “t” sounds (Beatbox) on the beat for a few bars.
 3. Zoom in and compare where the audio transient and the MIDI note start.
 
-- Melody mode: header latency ____ ms (expected about 22 ms at the defaults,
-  27 ms with Note lock); measured audio → MIDI offset ____ ms
+- Melody mode: header latency ____ ms (expected about 18 ms at the defaults,
+  23 ms with Note lock); measured audio → MIDI offset ____ ms
 - Beatbox mode: header latency ____ ms (expected about 19 ms); measured
   audio → MIDI offset ____ ms
 - [ ] Does Live shift the recorded MIDI to make up for the reported latency?

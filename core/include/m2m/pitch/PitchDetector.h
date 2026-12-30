@@ -22,21 +22,36 @@ struct PitchEstimate
     are sized for this so later range changes never reallocate. */
 inline constexpr float kLowestPitchHz = 50.0f;
 
-/** Analysis window rule shared by all detectors:
+/** Analysis window rule:
 
         maxLag     = ceil (sampleRate / minHz) + 2      (one period of minHz + interpolation margin)
-        windowSize = 2 * maxLag                          (~2 periods of minHz)
+        windowSize = 2 * maxLag                          (YIN: ~2 periods of minHz)
+        windowSize = ceil (1.4 * maxLag)                 (MPM: ~1.4 periods of minHz)
 
-    The detectors compare the first half of the window against lags up to
-    maxLag, so the oldest maxLag + period samples must contain the tone. */
+    YIN compares the first half of its window against lags up to maxLag, so
+    the oldest maxLag + period samples must contain the tone. MPM's
+    normalised autocorrelation runs over the whole window, so it only needs
+    the lag plus some overlap: 1.4 periods is the shortest window that keeps
+    every m2m-cli melody scenario exact (1.3 starts to lose glide notes in
+    Note lock), and a shorter window holds less pre-onset silence, so notes
+    are found sooner (docs/m2m-cli.md, "Low voices"). */
 inline int pitchMaxLag (double sampleRate, float minHz) noexcept
 {
     return static_cast<int> (std::ceil (sampleRate / static_cast<double> (minHz))) + 2;
 }
 
+/** YIN window (also the largest window of any detector). */
 inline int pitchWindowSize (double sampleRate, float minHz) noexcept
 {
     return 2 * pitchMaxLag (sampleRate, minHz);
+}
+
+/** MPM window length in multiples of maxLag. */
+inline constexpr double kMpmWindowLags = 1.4;
+
+inline int mpmWindowSize (double sampleRate, float minHz) noexcept
+{
+    return static_cast<int> (std::ceil (kMpmWindowLags * pitchMaxLag (sampleRate, minHz)));
 }
 
 /** Monophonic F0 estimator.
@@ -55,7 +70,7 @@ public:
         maxHz to [minHz * 1.5, sampleRate / 4]. Real-time safe. */
     virtual void setRange (float minHz, float maxHz) noexcept = 0;
 
-    /** Number of samples detect() wants (see pitchWindowSize()). */
+    /** Number of samples detect() wants (pitchWindowSize() / mpmWindowSize()). */
     virtual int windowSize() const noexcept = 0;
 
     /** Analyse the most recent windowSize() samples of window[0..n). Returns

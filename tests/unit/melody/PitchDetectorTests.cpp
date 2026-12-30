@@ -46,6 +46,53 @@ TEST_CASE ("Pitch window rule", "[pitch]")
     REQUIRE (y.windowSize() == 964);
     y.setRange (10.0f, 1000.0f); // clamped to the prepared lowest (50 Hz)
     REQUIRE (y.windowSize() == pitchWindowSize (sr, 50.0f));
+
+    // MPM: ~1.4 periods of minHz.
+    REQUIRE (mpmWindowSize (48000.0, 80.0f) == 843);
+    REQUIRE (mpmWindowSize (48000.0, 50.0f) < pitchWindowSize (48000.0, 50.0f));
+    MpmDetector m;
+    m.prepare (sr);
+    m.setRange (80.0f, 1000.0f);
+    REQUIRE (m.windowSize() == mpmWindowSize (sr, 80.0f));
+    m.setRange (10.0f, 1000.0f);
+    REQUIRE (m.windowSize() == mpmWindowSize (sr, 50.0f));
+}
+
+TEST_CASE ("MPM: low notes at minHz 80 are found within 1.5 of their periods", "[pitch]")
+{
+    // Tone from silence (as at a note onset): the 1.4-period window holds
+    // less silence than a 2-period one, so the fundamental lobe is found
+    // sooner (~1.1 periods; the 2-period window needed ~1.75), and the first
+    // confident estimate is never at the wrong octave.
+    auto det = makeDetector (true, 80.0f, 1000.0f);
+    for (const int note : { 40, 43, 45, 48 }) // 82 .. 131 Hz
+    {
+        const double hz = midiToHz (note);
+        Synth s (sr);
+        s.setHarmonics ({ 1.0, 0.8, 0.6, 0.4, 0.3 });
+        s.setRampMs (0.0);
+        s.silence (0.05);
+        const int onset = static_cast<int> (s.position());
+        s.tone (0.1, hz, -12.0f);
+        const auto& sig = s.buffer();
+
+        int found = -1;
+        for (int end = onset + 16; end < static_cast<int> (sig.size()); end += 16)
+        {
+            const auto est = det->detect (sig.data(), end);
+            if (est.isVoiced() && est.confidence >= 0.6f)
+            {
+                CAPTURE (note, est.hz);
+                CHECK (std::abs (centsError (est.hz, hz)) < 50.0); // first confident estimate is right
+                found = end - onset;
+                break;
+            }
+        }
+        const double periods = found / (sr / hz);
+        CAPTURE (note, found, periods);
+        CHECK (found > 0);
+        CHECK (periods < 1.5);
+    }
 }
 
 TEST_CASE ("Pitch detectors: pure sines MIDI 40..84 within +/-10 cents", "[pitch]")

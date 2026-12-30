@@ -19,6 +19,20 @@ TEST_CASE ("PitchSmoother: median removes single-frame glitches", "[pitch][smoot
     CHECK (s.process (60.0f) == Catch::Approx (60.0f));
 }
 
+TEST_CASE ("PitchSmoother: two disagreeing frames give the newer one, not their mean", "[pitch][smoother]")
+{
+    PitchSmoother s;
+    s.setMedianLength (3);
+    CHECK (s.process (42.1f) == Catch::Approx (42.1f)); // onset transient
+    CHECK (s.process (40.0f) == Catch::Approx (40.0f)); // real pitch: not 41.05 (a note nobody sang)
+    CHECK (s.process (40.0f) == Catch::Approx (40.0f));
+
+    // Close frames (vibrato) still average.
+    s.reset();
+    s.process (60.0f);
+    CHECK (s.process (60.8f) == Catch::Approx (60.4f));
+}
+
 TEST_CASE ("PitchSmoother: a clean step is delayed by at most one frame", "[pitch][smoother]")
 {
     PitchSmoother s;

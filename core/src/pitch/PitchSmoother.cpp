@@ -7,6 +7,11 @@
 namespace m2m
 {
 
+namespace
+{
+    constexpr float kSplitPairSemitones = 1.0f;
+}
+
 void PitchSmoother::setMedianLength (int frames) noexcept
 {
     const int newLength = std::clamp (frames, 1, maxMedianLength);
@@ -46,7 +51,12 @@ float PitchSmoother::process (float midi) noexcept
     std::sort (sorted.begin(), sorted.begin() + count);
 
     const auto mid = static_cast<std::size_t> (count / 2);
-    const float median = (count % 2 == 1) ? sorted[mid] : 0.5f * (sorted[mid - 1] + sorted[mid]);
+    float median = (count % 2 == 1) ? sorted[mid] : 0.5f * (sorted[mid - 1] + sorted[mid]);
+
+    // Two frames a semitone or more apart (an onset transient, then the real
+    // pitch): their mean is a pitch nobody sang, so take the newer one.
+    if (count == 2 && sorted[1] - sorted[0] >= kSplitPairSemitones)
+        median = midi;
 
     if (coeff <= 0.0f || ! hasState)
     {

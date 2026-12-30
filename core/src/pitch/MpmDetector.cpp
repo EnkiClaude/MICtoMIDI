@@ -16,7 +16,7 @@ void MpmDetector::prepare (double sampleRate, float lowestMinHz)
     lowestHz = lowestMinHz > 1.0f ? lowestMinHz : kLowestPitchHz;
 
     const int worstLag = pitchMaxLag (sr, lowestHz);
-    const int worstWindow = 2 * worstLag;
+    const int worstWindow = mpmWindowSize (sr, lowestHz);
 
     // Linear autocorrelation up to maxLag needs a transform >= window + maxLag.
     ffts.prepare (worstWindow + worstLag);
@@ -34,7 +34,7 @@ void MpmDetector::prepare (double sampleRate, float lowestMinHz)
 
 void MpmDetector::setRange (float newMinHz, float newMaxHz) noexcept
 {
-    const auto r = pitchdetail::computeRange (sr, lowestHz, newMinHz, newMaxHz);
+    const auto r = pitchdetail::computeRange (sr, lowestHz, newMinHz, newMaxHz, kMpmWindowLags);
     minHz = r.minHz;
     maxHz = r.maxHz;
     maxLag = r.maxLag;
