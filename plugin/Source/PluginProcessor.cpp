@@ -218,7 +218,6 @@ void MicToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         events.clear();
         beatbox.process (mono.data(), 0, events);
     }
-    beatboxProcessCount.fetch_add (1, std::memory_order_release);
 
     inputPeakDb.store (juce::Decibels::gainToDecibels (blockPeak, -120.0f), std::memory_order_relaxed);
 
@@ -364,7 +363,6 @@ void MicToMidiProcessor::beginCalibration (m2m::DrumClass c)
 {
     const juce::ScopedLock sl (calibLock);
     beatbox.beginCalibration (c);
-    restorePending = false;
 }
 
 void MicToMidiProcessor::endCalibration()
@@ -383,39 +381,26 @@ void MicToMidiProcessor::clearCalibration (m2m::DrumClass c)
 {
     const juce::ScopedLock sl (calibLock);
     beatbox.clearCalibration (c);
-    restorePending = false;
 }
 
 void MicToMidiProcessor::clearAllCalibration()
 {
     const juce::ScopedLock sl (calibLock);
     beatbox.clearAllCalibration();
-    restorePending = false;
 }
 
 juce::String MicToMidiProcessor::getCalibrationString()
 {
+    // The engine reports a just-loaded calibration at once, also before the
+    // audio thread has applied it (BeatboxEngine::setCalibrationString()).
     const juce::ScopedLock sl (calibLock);
-
-    // A restored calibration only becomes visible in the engine after the
-    // audio thread's next process() call; until then report what was restored.
-    if (restorePending && beatboxProcessCount.load (std::memory_order_acquire) - restoreMark < 2)
-        return restoredCalibration;
-
-    restorePending = false;
     return juce::String (beatbox.getCalibrationString());
 }
 
 bool MicToMidiProcessor::setCalibrationString (const juce::String& text)
 {
     const juce::ScopedLock sl (calibLock);
-    if (! beatbox.setCalibrationString (text.toStdString()))
-        return false;
-
-    restoredCalibration = text;
-    restorePending = true;
-    restoreMark = beatboxProcessCount.load (std::memory_order_acquire);
-    return true;
+    return beatbox.setCalibrationString (text.toStdString());
 }
 
 //==============================================================================

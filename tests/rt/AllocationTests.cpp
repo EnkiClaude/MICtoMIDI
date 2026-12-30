@@ -4,7 +4,8 @@
 // versions, so it is its own target (the override would otherwise affect
 // every test). After prepare(), the audio-thread calls of both engines -
 // process(), setParams(), flush(), reset(), getRecentHits() and, for
-// beatbox, calibration capture and the hand-over of a loaded calibration -
+// beatbox, calibration capture and the hand-over of a loaded calibration
+// (with its applied-generation queries) -
 // must not allocate or free at all.
 //
 // Plain main() rather than Catch2: the test framework itself allocates, so
@@ -232,11 +233,20 @@ namespace
             std::printf ("FAIL  could not load calibration string\n");
         }
         other.setParams (cal);
+        bool pendingBefore = false, pendingAfter = true;
         expectNoAllocation (("beatbox: calibration hand-over + process (block 8192)" + sfx).c_str(), [&]
         {
+            pendingBefore = other.isCalibrationPending();
             feed (other, voice, 8192, buf);
             other.getRecentHits (hits, 64);
+            pendingAfter = other.isCalibrationPending() || other.calibrationGeneration() != 1;
         });
+        if (! pendingBefore || pendingAfter)
+        {
+            ++failures;
+            std::printf ("FAIL  calibration generation: pending before %d, still pending after %d\n",
+                         (int) pendingBefore, (int) pendingAfter);
+        }
 
         expectNoAllocation (("beatbox: flush + reset + process" + sfx).c_str(), [&]
         {

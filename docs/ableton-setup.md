@@ -8,10 +8,11 @@ MICtoMIDI listens to your microphone and plays MIDI notes:
 There are two ways to get its MIDI into Live. Pick one.
 
 > **For now, use the standalone app (Option B).** It has been confirmed to
-> work with Live on a Mac. The VST3 plugin did not show up in Live's plug-in
-> list in the first real test; that is being investigated separately. All
-> Melody and Beatbox features, including Note lock and Stability, are the
-> same in the app.
+> work with Live on a Mac. In the first real test (before the installer
+> existed) the VST3 plugin did not show up in Live's plug-in list; the
+> installer now puts it where Live looks, but that still has to be
+> confirmed. All Melody and Beatbox features, including Note lock,
+> Stability and Record take, are the same in the app.
 
 | | Plugin (inside Live) | Standalone app |
 |---|---|---|
@@ -38,6 +39,8 @@ the synth too and plays extra notes.
    removes older copies from your own `~/Library/Audio/Plug-Ins` folders.
    No Terminal commands are needed afterwards.
 4. In Live: *Settings → Plug-Ins*, hold **Option** and click **Rescan**.
+
+It works on Apple Silicon and Intel Macs (one universal installer).
 
 To uninstall, delete `/Applications/MICtoMIDI.app`,
 `/Library/Audio/Plug-Ins/VST3/MICtoMIDI.vst3` and
@@ -95,7 +98,7 @@ use the plugin instead.
 - Only want notes from a key: set **Scale** and **Root**.
 - **Min freq** decides how low it listens. Lower values make every note a bit
   later (the latency is shown right under it). If you only sing above ~150 Hz,
-  raise it for snappier notes.
+  raising it saves a few milliseconds (about 22 → 19 ms).
 
 ## If it's hard to hold a steady note
 
@@ -108,7 +111,8 @@ note. MICtoMIDI can then play extra, unwanted notes. Try these, in order:
 2. **Turn Stability up** (the *Steady notes* panel above the pitch trace,
    *Loose ↔ Tight*). Tighter means your pitch must move further and longer
    before the note changes. It costs a little delay: the panel shows the
-   latency (about 22 ms at the default 40 %, about 32 ms fully Tight).
+   latency (about 22 ms at the default 40 %, about 32 ms fully Tight;
+   with Note lock about 27 ms and 42 ms).
 3. **Try Note lock** (*Note lock — one note per syllable*). Each sung
    syllable now gives exactly one note, picked once your pitch has settled.
    While you hold it, wobbling never changes it. To play the next note,
@@ -118,10 +122,11 @@ note. MICtoMIDI can then play extra, unwanted notes. Try these, in order:
    waits until a slide into the note is over, so a scooped note comes a bit
    later instead of starting on the wrong note.
 
-Stability sets several Advanced values at once (Hysteresis, Min stable, Min
-note). They are greyed out in **Advanced** and show what Stability chose. If
-you prefer to set them yourself, switch on **Manual** in Advanced; Stability
-is then ignored.
+Stability sets several values at once (Hysteresis and Min stable in
+**Advanced**, Min note under Notes). While it does, they are greyed out,
+say "Set by Stability" and show the values Stability is using. If you
+prefer to set them yourself, switch on **Manual** in Advanced: they show
+your own values again and Stability is ignored.
 
 ## Beatbox mode in 30 seconds
 
@@ -172,13 +177,25 @@ over the Record take button to see the full path). Each take holds what
 MICtoMIDI heard (after the input gain), the MIDI it sent and all your
 settings, so we can replay exactly what happened. Starting a take releases
 any note that is still sounding. It works in the standalone app and in the
-plugin.
+plugin. If a take can't be saved (the folder can't be created, or the disk
+is full), a red panel says why.
 
 ## Latency
 
 The header shows how long MICtoMIDI waits before it can decide on a note
-("Latency … ms"). It is reported to Live. Typical values: Melody around
-20–30 ms (Note lock adds about 5 ms, a tight Stability up to 10–15 ms),
-Beatbox around 20–25 ms. Lower it with a higher **Min freq** or a looser
-**Stability** (Melody) or a shorter **Analysis** window (Beatbox). Use a small audio buffer
-(64–128 samples) in Live's audio settings.
+("Latency … ms"). It is reported to Live. With the default settings:
+
+| | Latency |
+|---|---|
+| Melody, Follow pitch | about 22 ms |
+| Melody, Note lock | about 27 ms |
+| Melody, Stability fully Tight | about 32 ms (Note lock: about 42 ms) |
+| Melody, Stability fully Loose | about 19 ms |
+| Beatbox | about 19 ms |
+
+These don't change with the sample rate or Live's buffer size, but the
+buffer adds its own delay on top: use a small audio buffer (64–128
+samples) in Live's audio settings. To lower the latency: a looser
+**Stability** or a higher **Min freq** (Melody), a shorter **Analysis**
+window (Beatbox; 10 ms gives about 11 ms, but sounds are told apart a
+little less reliably).

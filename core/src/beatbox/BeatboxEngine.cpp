@@ -157,6 +157,11 @@ bool BeatboxEngine::setCalibrationString (const std::string& text)
     if (! parsed.fromString (text))
         return false;
 
+    // Announce the request before anything is written: from here on the
+    // audio thread does not publish its (older) calibration over the
+    // snapshot until it has consumed this one (see publishCalibration()).
+    const auto gen = requestedGen.fetch_add (1, std::memory_order_seq_cst) + 1;
+
     // Mailbox to the audio thread: take the slot (free, or ready = not yet
     // consumed, which we overwrite). Wait only while the audio thread copies.
     for (;;)
@@ -170,6 +175,7 @@ bool BeatboxEngine::setCalibrationString (const std::string& text)
         std::this_thread::yield();
     }
     incoming = parsed;
+    incomingGen = gen;
     incomingState.store (slotReady, std::memory_order_release);
 
     // Also update the snapshot so getCalibrationString() reflects it at once.
@@ -217,6 +223,7 @@ void BeatboxEngine::applyMessages() noexcept
     if (incomingState.compare_exchange_strong (expected, slotReading, std::memory_order_acquire))
     {
         calibrated = incoming;
+        consumedGen = incomingGen;
         incomingState.store (slotFree, std::memory_order_release);
         calibrated.setParams (params.classifier);
         calibrated.finalize();
@@ -302,9 +309,19 @@ void BeatboxEngine::publishCalibration() noexcept
         || ! snapshotState.compare_exchange_strong (expected, slotWriting, std::memory_order_acquire))
         return;
 
+    // A loaded calibration the audio thread has not consumed yet is already
+    // in the snapshot (setCalibrationString() put it there): do not replace
+    // it with the older one. Stays dirty; published once it is consumed.
+    if (requestedGen.load (std::memory_order_seq_cst) != consumedGen)
+    {
+        snapshotState.store (expected, std::memory_order_release);
+        return;
+    }
+
     snapshot = calibrated;
     snapshotState.store (slotReady, std::memory_order_release);
     snapshotDirty = false;
+    appliedGen.store (consumedGen, std::memory_order_release);
 }
 
 //==============================================================================

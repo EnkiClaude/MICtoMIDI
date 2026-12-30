@@ -5,7 +5,8 @@
 file(GLOB_RECURSE M2M_TEST_SOURCES CONFIGURE_DEPENDS unit/*.cpp)
 add_executable(m2m_tests ${M2M_TEST_SOURCES})
 
-target_link_libraries(m2m_tests PRIVATE m2m_testsupport mictomidi_core Catch2::Catch2WithMain)
+find_package(Threads REQUIRED) # std::thread in the calibration hand-over test
+target_link_libraries(m2m_tests PRIVATE m2m_testsupport mictomidi_core Catch2::Catch2WithMain Threads::Threads)
 m2m_enable_warnings(m2m_tests)
 
 include(Catch)

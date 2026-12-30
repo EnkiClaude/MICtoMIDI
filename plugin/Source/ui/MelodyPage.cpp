@@ -418,7 +418,7 @@ MelodyPage::MelodyPage (APVTS& s) : state (s), steadiness (s)
     addAndMakeVisible (steadiness);
 
     detection.add<ParamCombo> (state, id::melDetector, "Detector",
-                               "YIN: robust default. MPM: can track fast changes better.");
+                               "MPM (default): lower latency. YIN: the older detector, same accuracy, a little more latency.");
     minHz = &detection.add<ParamSlider> (state, id::melMinHz, "Min freq", accent,
                                          "Lowest pitch to detect. Lower values need a longer analysis window: more latency.");
     minHz->setHint ("Lower = more latency");
@@ -483,11 +483,25 @@ void MelodyPage::update (const NoteDisplay::State& s, double latencyMs, double s
     const float amount = state.getRawParameterValue (id::melStability)->load();
     steadiness.update (manual, amount, latencyMs);
 
-    // While the macro drives them, the sliders show the macro's values.
+    // While the macro drives them, the greyed sliders show the values the
+    // macro applies (display only; the stored parameters are untouched and
+    // come back into view when Manual is turned on).
     const auto m = m2m::applyStability ({}, amount);
-    hysteresis->setLocked (! manual, "Stability sets " + juce::String (juce::roundToInt (m.changeHysteresisCents)) + " ct");
-    minStable->setLocked (! manual, "Stability sets " + juce::String (m.minStableMs, 1) + " ms");
-    minNote->setLocked (! manual, "Stability sets " + juce::String (juce::roundToInt (m.minNoteMs)) + " ms");
+    const juce::String why ("Set by Stability (Manual to edit)");
+    hysteresis->setLocked (! manual, why, (double) m.changeHysteresisCents);
+    minStable->setLocked (! manual, why, (double) m.minStableMs);
+    minNote->setLocked (! manual, why, (double) m.minNoteMs);
+
+    // Hints appearing/disappearing change the groups' preferred heights:
+    // re-lay out (the floating Advanced panel would be clipped otherwise).
+    const std::array<int, 5> layoutKey { advanced.getPreferredHeight(), detection.getPreferredHeight(),
+                                         notes.getPreferredHeight(), scale.getPreferredHeight(),
+                                         velocity.getPreferredHeight() };
+    if (layoutKey != lastLayoutKey)
+    {
+        lastLayoutKey = layoutKey;
+        resized();
+    }
 }
 
 void MelodyPage::paint (juce::Graphics&) {}

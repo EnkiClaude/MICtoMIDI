@@ -431,6 +431,33 @@ int main (int argc, char** argv)
         folder.moveFileTo (dir.getChildFile ("beatbox"));
     }
 
+    // --- a restored calibration is saved unchanged, before and after the
+    //     audio thread has applied it (hosts often save right after loading)
+    {
+        const auto calibrationInState = [&p]
+        {
+            juce::MemoryBlock block;
+            p.getStateInformation (block);
+            const auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+            const auto* calib = xml != nullptr ? xml->getChildByName ("Calibration") : nullptr;
+            return calib != nullptr ? calib->getStringAttribute ("data") : juce::String();
+        };
+        const auto calibrated = p.getCalibrationString();
+        juce::MemoryBlock saved;
+        p.getStateInformation (saved);
+        p.clearAllCalibration();
+        host.silence (0.05);
+        const auto cleared = p.getCalibrationString();
+
+        p.setStateInformation (saved.getData(), (int) saved.getSize());
+        const auto beforeAudio = calibrationInState();
+        host.silence (0.05);
+        const auto afterAudio = calibrationInState();
+        check (calibrated.contains ("kick") && ! cleared.contains ("kick") && beforeAudio == calibrated
+                   && afterAudio == calibrated && p.calibrationExampleCount (m2m::DrumClass::Kick) > 0,
+               "restored calibration is saved unchanged before and after the audio thread applies it");
+    }
+
     // --- mode switch during a take (beatbox -> melody) -----------------------
     {
         using namespace m2m::smoke;
@@ -507,6 +534,89 @@ int main (int argc, char** argv)
         const auto json = juce::JSON::parse (r.folder.getChildFile ("take.json"));
         check ((juce::int64) json["numSamples"] > 0, "it has the audio");
         r.folder.deleteRecursively();
+    }
+
+    // --- the host changes the sample rate during a take: the take keeps the
+    //     rate it was recorded at, the next take uses the new one ----------
+    {
+        std::cout << "Sample rate change during a take\n";
+        juce::String err;
+        check (p.startTake (err), "startTake " + err);
+        host.silence (0.3);
+        p.prepareToPlay (44100.0, preparedBlock);
+        m2m::TakeRecorder::Result r;
+        check (waitForFinished (p, r) && r.ok, "take saved when the sample rate changed");
+        auto json = juce::JSON::parse (r.folder.getChildFile ("take.json"));
+        const auto n = (juce::int64) json["numSamples"];
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader (
+                wav.createReaderFor (r.folder.getChildFile ("take.wav").createInputStream().release(), true));
+            check (reader != nullptr && std::abs (reader->sampleRate - sr) < 0.5
+                       && std::abs ((double) json["sampleRate"] - sr) < 0.5 && reader->lengthInSamples == n,
+                   "it keeps the old rate (" + juce::String (sr) + " Hz) and its length");
+        }
+        r.folder.deleteRecursively();
+
+        check (p.startTake (err), "startTake at 44.1 kHz " + err);
+        host.silence (0.2);
+        p.stopTake();
+        host.silence (0.05);
+        check (waitForFinished (p, r) && r.ok, "take at the new rate saved");
+        json = juce::JSON::parse (r.folder.getChildFile ("take.json"));
+        check (std::abs ((double) json["sampleRate"] - 44100.0) < 0.5, "it is marked 44100 Hz");
+        r.folder.deleteRecursively();
+        p.prepareToPlay (sr, preparedBlock);
+    }
+
+    // --- the take folder cannot be created: an error, no crash, nothing left
+    {
+        std::cout << "Unwritable take folder\n";
+        auto& rec = p.getTakeRecorder();
+        const auto blocker = dir.getChildFile ("not-a-folder");
+        blocker.replaceWithText ("a file where the Music folder should be");
+        const juce::File roots[] = {
+            blocker.getChildFile ("MICtoMIDI Takes"),                           // parent is a file
+            dir.getChildFile (juce::String::repeatedString ("very-long-name-", 400)), // path too long
+        };
+        for (const auto& root : roots)
+        {
+            rec.setTakesRoot (root);
+            juce::String err;
+            const bool started = p.startTake (err);
+            check (! started && err.isNotEmpty() && ! rec.isActive(),
+                   "startTake refused with a message: " + err.substring (0, 60));
+            host.silence (0.05);
+        }
+        rec.setTakesRoot (dir);
+        juce::String err;
+        check (p.startTake (err), "a take works again afterwards " + err);
+        host.silence (0.1);
+        p.stopTake();
+        host.silence (0.05);
+        m2m::TakeRecorder::Result r;
+        check (waitForFinished (p, r) && r.ok, "and is saved");
+        r.folder.deleteRecursively();
+        blocker.deleteFile();
+    }
+
+    // --- disk full while recording (optional: needs a small file system,
+    //     e.g. a 256 KB tmpfs; path in M2M_TAKE_TEST_SMALL_DIR) -------------
+    if (const char* small = std::getenv ("M2M_TAKE_TEST_SMALL_DIR"); small != nullptr && *small != 0)
+    {
+        std::cout << "Disk full during a take (" << small << ")\n";
+        auto& rec = p.getTakeRecorder();
+        rec.setTakesRoot (juce::File (small).getChildFile ("MICtoMIDI Takes"));
+        juce::String err;
+        check (p.startTake (err), "startTake " + err);
+        host.silence (3.0); // 3 s of float audio: 576 KB
+        p.stopTake();
+        host.silence (0.05);
+        m2m::TakeRecorder::Result r;
+        const bool finished = waitForFinished (p, r);
+        check (finished && ! r.ok && r.error.contains ("disk") && ! r.folder.exists(),
+               "reported as an error, incomplete take removed: " + r.error);
+        rec.setTakesRoot (dir);
     }
 
     p.releaseResources();

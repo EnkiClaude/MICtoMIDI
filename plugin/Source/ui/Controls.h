@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace m2m::ui
@@ -32,8 +33,12 @@ public:
     void setHint (const juce::String& text, juce::Colour colour = colours::textFaint);
 
     /** Greys the control out (no editing) while something else, e.g. the
-        Stability macro, sets the value; `why` is shown as the hint. */
-    void setLocked (bool locked, const juce::String& why = {});
+        Stability macro, sets the value; `why` is shown as the hint.
+        `shownValue` (real units): the value actually in effect, displayed
+        instead of the stored parameter value while locked. Display only:
+        the parameter is not written (no automation or undo entries). When
+        unlocked the slider shows the stored value again. */
+    void setLocked (bool locked, const juce::String& why = {}, std::optional<double> shownValue = {});
     int getPreferredHeight() const override;
     void resized() override;
 
@@ -43,6 +48,7 @@ private:
     juce::Label label, hint;
     juce::Slider slider { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
     std::unique_ptr<APVTS::SliderAttachment> attachment;
+    juce::RangedAudioParameter* param = nullptr;
 };
 
 /** Switch + text, bound to a bool parameter. */

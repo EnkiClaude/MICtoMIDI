@@ -159,6 +159,7 @@ bool TakeRecorder::start (const Metadata& m, juce::String& error)
     gaps.clear();
     midi.reserve (4096);
     written = 0;
+    wavWriteFailed = false;
     stopPos = -1;
     droppedSamples.store (0);
     droppedEvents.store (0);
@@ -297,6 +298,17 @@ void TakeRecorder::pushFlush() noexcept
 }
 
 //==============================================================================
+void TakeRecorder::writeToWav (const float* samples, int n)
+{
+    // After a failed write (disk full, drive removed) the rest is drained
+    // but not written; finalise() reports the take as failed.
+    if (wavWriteFailed)
+        return;
+    const float* ch[] = { samples };
+    if (! wavWriter->writeFromFloatArrays (ch, 1, n))
+        wavWriteFailed = true;
+}
+
 void TakeRecorder::writeAudioUpTo (int available)
 {
     int remaining = available;
@@ -310,7 +322,7 @@ void TakeRecorder::writeAudioUpTo (int available)
             {
                 const int n = (int) std::min<std::int64_t> (count, (std::int64_t) writeScratch.size());
                 const float* ch[] = { writeScratch.data() };
-                wavWriter->writeFromFloatArrays (ch, 1, n);
+                writeToWav (ch[0], n);
                 count -= n;
                 written += n;
             }
@@ -325,12 +337,10 @@ void TakeRecorder::writeAudioUpTo (int available)
 
         int start1, size1, start2, size2;
         audioFifo.prepareToRead (n, start1, size1, start2, size2);
-        const float* c1[] = { audioRing.data() + start1 };
         if (size1 > 0)
-            wavWriter->writeFromFloatArrays (c1, 1, size1);
-        const float* c2[] = { audioRing.data() + start2 };
+            writeToWav (audioRing.data() + start1, size1);
         if (size2 > 0)
-            wavWriter->writeFromFloatArrays (c2, 1, size2);
+            writeToWav (audioRing.data() + start2, size2);
         audioFifo.finishedRead (size1 + size2);
         written += size1 + size2;
         remaining -= size1 + size2;
@@ -392,8 +402,19 @@ void TakeRecorder::finalise (bool sawStart)
             stopPos = written;
         wavWriter.reset(); // closes take.wav (writes the header)
         juce::String err;
-        r.ok = writeFiles (err);
-        r.error = err;
+        if (wavWriteFailed)
+        {
+            // An incomplete take cannot be replayed; free the space it uses.
+            folder.deleteRecursively();
+            r.ok = false;
+            r.error = "Could not save the take: the disk is full or cannot be written ("
+                      + folder.getParentDirectory().getFullPathName() + ").";
+        }
+        else
+        {
+            r.ok = writeFiles (err);
+            r.error = err;
+        }
     }
 
     {

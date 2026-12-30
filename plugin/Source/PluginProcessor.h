@@ -146,13 +146,9 @@ private:
     std::atomic<int>   activeNote { -1 }, lastVelocity { 0 }, notesSent { 0 };
     std::atomic<int>   wantedLatency { 0 };
     std::atomic<double> sampleRateAtomic { 48000.0 };
-    std::atomic<std::uint32_t> beatboxProcessCount { 0 };
 
     // calibration calls from the message thread / state calls
     juce::CriticalSection calibLock;
-    juce::String restoredCalibration;
-    bool restorePending = false;
-    std::uint32_t restoreMark = 0;
 
     m2m::VirtualMidiOut virtualOut;
     m2m::TakeRecorder recorder;

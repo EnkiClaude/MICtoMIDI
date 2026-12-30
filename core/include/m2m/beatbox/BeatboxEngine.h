@@ -127,8 +127,21 @@ public:
     /** Message thread; allocates. */
     std::string getCalibrationString() const;
     /** Message thread; allocates. Returns false (and changes nothing) if the
-        text does not parse. Applied at the start of the next process(). */
+        text does not parse. Applied at the start of the next process() (or
+        prepare()). getCalibrationString() returns the new text at once, also
+        before the audio thread has applied it. Each successful call
+        increments requestedCalibrationGeneration(). */
     bool setCalibrationString (const std::string& text);
+
+    /** Generation of the last successful setCalibrationString() (0 = none).
+        Any thread; real-time safe. */
+    std::uint32_t requestedCalibrationGeneration() const noexcept { return requestedGen.load (std::memory_order_acquire); }
+    /** Generation of the last loaded calibration the audio thread has
+        applied (in process() or prepare()) and published. Any thread;
+        real-time safe. */
+    std::uint32_t calibrationGeneration() const noexcept { return appliedGen.load (std::memory_order_acquire); }
+    /** True while a setCalibrationString() has not been applied yet. */
+    bool isCalibrationPending() const noexcept { return calibrationGeneration() != requestedCalibrationGeneration(); }
 
     // --- telemetry -------------------------------------------------------
     /** Peak input level of the last block, dBFS (-120 for silence). Any thread. */
@@ -210,7 +223,10 @@ private:
 
     // message -> audio calibration mailbox
     CalibratedClassifier incoming;
+    std::uint32_t incomingGen = 0;    // generation of `incoming` (guarded by incomingState)
     std::atomic<int> incomingState { slotFree };
+    std::uint32_t consumedGen = 0;    // audio thread: generation now in `calibrated`
+    std::atomic<std::uint32_t> requestedGen { 0 }, appliedGen { 0 };
 
     // audio -> message calibration snapshot
     CalibratedClassifier snapshot;

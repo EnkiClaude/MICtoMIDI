@@ -3,6 +3,8 @@
 #include "Controls.h"
 #include "../Telemetry.h"
 
+#include <array>
+
 namespace m2m::ui
 {
 
@@ -109,6 +111,7 @@ private:
     ParamSlider* minStable = nullptr;
 
     juce::TextButton advancedButton { "Advanced" };
+    std::array<int, 5> lastLayoutKey {};
 };
 
 } // namespace m2m::ui
