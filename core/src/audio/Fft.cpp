@@ -34,13 +34,21 @@ void Fft::prepare (int size)
 
     const double twoPi = 2.0 * std::numbers::pi;
 
-    twRe.assign (idx (m / 2 > 0 ? m / 2 : 1), 1.0f);
-    twIm.assign (twRe.size(), 0.0f);
-    for (int j = 0; j < m / 2; ++j)
+    // Twiddles per stage (len = 2, 4, ..., m), contiguous: stage `half`
+    // starts at index half - 1, entry k = e^{-2 pi i k / (2 half)}
+    // = e^{-2 pi i (k m / (2 half)) / m} (the same value for every stage
+    // that uses it).
+    stageRe.assign (idx (m > 1 ? m - 1 : 1), 1.0f);
+    stageIm.assign (stageRe.size(), 0.0f);
+    for (int half = 1; half < m; half <<= 1)
     {
-        const double a = -twoPi * j / m;
-        twRe[idx (j)] = static_cast<float> (std::cos (a));
-        twIm[idx (j)] = static_cast<float> (std::sin (a));
+        const int step = m / (2 * half);
+        for (int k = 0; k < half; ++k)
+        {
+            const double a = -twoPi * (k * step) / m;
+            stageRe[idx (half - 1 + k)] = static_cast<float> (std::cos (a));
+            stageIm[idx (half - 1 + k)] = static_cast<float> (std::sin (a));
+        }
     }
 
     splitRe.assign (idx (m + 1), 0.0f);
@@ -58,51 +66,54 @@ void Fft::prepare (int size)
     magIm.assign (idx (m + 1), 0.0f);
 }
 
-void Fft::complexForward (float* re, float* im) const noexcept
+namespace
 {
-    for (int i = 0; i < m; ++i)
+    /** One radix-2 stage over a group: a[k], b[k] <- a[k] +/- w[k] b[k].
+        Restrict pointers and contiguous twiddles let the compiler vectorise
+        it; every lane does the same IEEE operations as the scalar code (no
+        FMA: -ffp-contract=off / MSVC /fp:precise), so results are identical. */
+    inline void butterflyRun (float* __restrict ar, float* __restrict ai, float* __restrict br,
+                              float* __restrict bi, const float* __restrict wr, const float* __restrict wi,
+                              int half) noexcept
     {
-        const int j = bitRev[idx (i)];
-        if (j > i)
+        for (int k = 0; k < half; ++k)
         {
-            const float tr = re[i]; re[i] = re[j]; re[j] = tr;
-            const float ti = im[i]; im[i] = im[j]; im[j] = ti;
+            const float xr = br[k] * wr[k] - bi[k] * wi[k];
+            const float xi = br[k] * wi[k] + bi[k] * wr[k];
+            br[k] = ar[k] - xr;
+            bi[k] = ai[k] - xi;
+            ar[k] += xr;
+            ai[k] += xi;
         }
     }
+}
 
+void Fft::butterflies (float* re, float* im) const noexcept
+{
+    // Input is already in bit-reversed order (forward()/inverse() scatter it).
     for (int len = 2; len <= m; len <<= 1)
     {
         const int half = len / 2;
-        const int step = m / len;
+        // Twiddles of this stage, contiguous: e^{-2 pi i k / len}, k < half.
+        const float* wr = stageRe.data() + (half - 1);
+        const float* wi = stageIm.data() + (half - 1);
         for (int start = 0; start < m; start += len)
-        {
-            for (int k = 0; k < half; ++k)
-            {
-                const float wr = twRe[idx (k * step)];
-                const float wi = twIm[idx (k * step)];
-                const int a = start + k;
-                const int b = a + half;
-                const float xr = re[b] * wr - im[b] * wi;
-                const float xi = re[b] * wi + im[b] * wr;
-                re[b] = re[a] - xr;
-                im[b] = im[a] - xi;
-                re[a] += xr;
-                im[a] += xi;
-            }
-        }
+            butterflyRun (re + start, im + start, re + start + half, im + start + half, wr, wi, half);
     }
 }
 
 void Fft::forward (const float* in, float* outRe, float* outIm) noexcept
 {
     // Pack even/odd samples as one complex sequence of half length.
+    // Written straight to their bit-reversed positions.
     for (int k = 0; k < m; ++k)
     {
-        workRe[idx (k)] = in[2 * k];
-        workIm[idx (k)] = in[2 * k + 1];
+        const auto j = idx (bitRev[idx (k)]);
+        workRe[j] = in[2 * k];
+        workIm[j] = in[2 * k + 1];
     }
 
-    complexForward (workRe.data(), workIm.data());
+    butterflies (workRe.data(), workIm.data());
 
     // Split: X[k] = E[k] + W^k O[k], with
     // E = (Z[k] + conj Z[m-k]) / 2, O = (Z[k] - conj Z[m-k]) / 2i.
@@ -144,12 +155,14 @@ void Fft::inverse (const float* inRe, const float* inIm, float* out) noexcept
         const float or_ = dr * wr - di * wi;
         const float oi = dr * wi + di * wr;
 
-        // Z = E + i O; store conjugated so a forward transform computes the inverse.
-        workRe[idx (k)] = er - oi;
-        workIm[idx (k)] = -(ei + or_);
+        // Z = E + i O; store conjugated (so a forward transform computes the
+        // inverse) at the bit-reversed position.
+        const auto j = idx (bitRev[idx (k)]);
+        workRe[j] = er - oi;
+        workIm[j] = -(ei + or_);
     }
 
-    complexForward (workRe.data(), workIm.data());
+    butterflies (workRe.data(), workIm.data());
 
     const float scale = 1.0f / static_cast<float> (m);
     for (int k = 0; k < m; ++k)

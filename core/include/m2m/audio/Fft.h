@@ -33,12 +33,14 @@ public:
     void magnitudes (const float* in, float* outMag) noexcept;
 
 private:
-    void complexForward (float* re, float* im) const noexcept; // in place, size m
+    // Radix-2 stages of the size-m complex FFT, in place, on input that is
+    // already in bit-reversed order.
+    void butterflies (float* re, float* im) const noexcept;
 
     int n = 0;  // real size
     int m = 0;  // complex (half) size
     std::vector<int> bitRev;              // m
-    std::vector<float> twRe, twIm;        // m/2: e^{-2 pi i j / m}
+    std::vector<float> stageRe, stageIm;  // m-1: per-stage twiddles (see prepare())
     std::vector<float> splitRe, splitIm;  // m+1: e^{-2 pi i k / n}
     std::vector<float> workRe, workIm;    // m
     std::vector<float> magRe, magIm;      // m+1
