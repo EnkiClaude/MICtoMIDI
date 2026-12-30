@@ -227,6 +227,33 @@
       "minF1": 0.98,
       "maxMeanAbsOnsetErrorMs": 23.57916666666666,
       "maxFalseTriggersPerMinute": 0.5
+    },
+    "wide_vibrato": {
+      "f1": 0.044063647490820076,
+      "meanAbsOnsetErrorMs": 17.979166666666856,
+      "falseTriggersPerMinute": 987.8453038674033,
+      "minF1": 0.024063647490820076,
+      "maxMeanAbsOnsetErrorMs": 19.979166666666856,
+      "maxFalseTriggersPerMinute": 988.8453038674033,
+      "knownLimitation": "Follow pitch (Free) follows the pitch by design: a +-70..100 cent vibrato crosses the 60 cent hysteresis into both neighbours. Use Note lock for wide vibrato."
+    },
+    "wide_vibrato_buildup": {
+      "f1": 0.0989010989010989,
+      "meanAbsOnsetErrorMs": 17.756944444444386,
+      "falseTriggersPerMinute": 855.6521739130435,
+      "minF1": 0.07890109890109889,
+      "maxMeanAbsOnsetErrorMs": 19.756944444444386,
+      "maxFalseTriggersPerMinute": 856.6521739130435,
+      "knownLimitation": "Follow pitch (Free) follows the pitch by design: a +-70..100 cent vibrato crosses the 60 cent hysteresis into both neighbours. Use Note lock for wide vibrato."
+    },
+    "wide_vibrato_legato": {
+      "f1": 0.08695652173913043,
+      "meanAbsOnsetErrorMs": 30.779166666666715,
+      "falseTriggersPerMinute": 1110.2803738317757,
+      "minF1": 0.06695652173913043,
+      "maxMeanAbsOnsetErrorMs": 32.77916666666671,
+      "maxFalseTriggersPerMinute": 1111.2803738317757,
+      "knownLimitation": "Follow pitch (Free) follows the pitch by design: a +-80 cent vibrato crosses the 60 cent hysteresis into both neighbours. Use Note lock for wide vibrato."
     }
   }
 }

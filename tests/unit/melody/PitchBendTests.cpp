@@ -3,6 +3,7 @@
 // message rate and block-size invariance.
 
 #include "m2m/melody/MelodyEngine.h"
+#include "m2m/test/Scenarios.h"
 #include "MelodySignals.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -225,6 +226,69 @@ TEST_CASE ("PitchBend: vibrato message rate stays modest", "[melody][bend][rate]
         CHECK (rate <= 251.0); // ceiling: one per 4 ms
         CHECK (notesStartCentred (ev));
         CHECK (monophonicInvariantsHold (ev));
+    }
+}
+
+TEST_CASE ("PitchBend: in Note lock the bend follows wide vibrato around the held note", "[melody][bend][lock][vibrato]")
+{
+    // +-70..100 cent vibrato (and legato steps inside it): the note is held,
+    // and note + bend is the sung pitch: centred on the sung note, swinging
+    // by about the vibrato's extent.
+    for (const char* name : { "wide_vibrato_buildup", "wide_vibrato_legato" })
+    {
+        const auto sc = test::makeScenario (name, sr);
+        REQUIRE (sc.has_value());
+        auto p = bendParams (PitchFollow::Lock);
+        p.pitchBendDeadZoneCents = 0.0f;
+        const auto ev = run (sc->audio, p);
+        CAPTURE (name);
+        CHECK (notesStartCentred (ev));
+        CHECK (monophonicInvariantsHold (ev));
+        const auto ons = noteOns (ev);
+        REQUIRE (ons.size() == sc->notes.size());
+
+        // Time-weighted mean and range of note + bend inside each truth note
+        // (from 300 ms after its start to 50 ms before its end).
+        const double range = p.pitchBendRange;
+        for (const auto& truth : sc->notes)
+        {
+            const auto from = static_cast<std::int64_t> ((truth.onsetSec + 0.3) * sr);
+            const auto to = static_cast<std::int64_t> ((truth.offsetSec - 0.05) * sr);
+            int note = -1, bend = centre;
+            std::int64_t last = from;
+            double sum = 0.0, weight = 0.0, lo = 1e9, hi = -1e9;
+            auto accumulate = [&] (std::int64_t until)
+            {
+                if (note >= 0 && until > last)
+                {
+                    const double v = note + (bend - centre) * range / 8192.0;
+                    sum += v * static_cast<double> (until - last);
+                    weight += static_cast<double> (until - last);
+                    lo = std::min (lo, v);
+                    hi = std::max (hi, v);
+                }
+            };
+            for (const auto& e : ev)
+            {
+                if (e.time > to)
+                    break;
+                if (e.time > from)
+                    accumulate (e.time);
+                last = std::max (from, e.time);
+                if (e.type == MidiEvent::Type::NoteOn) note = e.note;
+                else if (e.type == MidiEvent::Type::NoteOff) note = -1;
+                else if (e.type == MidiEvent::Type::PitchBend) bend = e.bend;
+            }
+            accumulate (to);
+            REQUIRE (weight > 0.0);
+            const double mean = sum / weight;
+            CAPTURE (truth.midiNote, truth.onsetSec, mean, lo, hi);
+            CHECK (std::abs (mean - truth.midiNote) < 0.15);
+            CHECK (hi - lo > 1.1);  // the vibrato comes through (swing 1.4..2 st, smoothed)
+            CHECK (hi - lo < 2.4);
+        }
+        const double seconds = static_cast<double> (sc->audio.size()) / sr;
+        CHECK (static_cast<double> (bends (ev).size()) / seconds <= 251.0);
     }
 }
 

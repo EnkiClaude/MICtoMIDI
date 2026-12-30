@@ -226,6 +226,31 @@
       "minF1": 0.98,
       "maxMeanAbsOnsetErrorMs": 29.579166666666662,
       "maxFalseTriggersPerMinute": 0.5
+    },
+    "wide_vibrato": {
+      "f1": 0.1111111111111111,
+      "meanAbsOnsetErrorMs": 82.47916666666671,
+      "falseTriggersPerMinute": 0,
+      "minF1": 0.0911111111111111,
+      "maxMeanAbsOnsetErrorMs": 84.47916666666671,
+      "maxFalseTriggersPerMinute": 0.5,
+      "knownLimitation": "Vibrato at full depth from the first sample: the note is chosen at the first peak or trough (it cannot be told from the end of a scoop without delaying scooped notes), so it is often the neighbour of the sung note; one note per tone (0 false triggers) is what is gated."
+    },
+    "wide_vibrato_buildup": {
+      "f1": 1,
+      "meanAbsOnsetErrorMs": 31.090277777777683,
+      "falseTriggersPerMinute": 0,
+      "minF1": 0.98,
+      "maxMeanAbsOnsetErrorMs": 33.090277777777686,
+      "maxFalseTriggersPerMinute": 0.5
+    },
+    "wide_vibrato_legato": {
+      "f1": 1,
+      "meanAbsOnsetErrorMs": 34.979166666666615,
+      "falseTriggersPerMinute": 0,
+      "minF1": 0.98,
+      "maxMeanAbsOnsetErrorMs": 36.979166666666615,
+      "maxFalseTriggersPerMinute": 0.5
     }
   }
 }

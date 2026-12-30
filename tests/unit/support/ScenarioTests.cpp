@@ -17,7 +17,8 @@ TEST_CASE ("support/Scenarios: catalogue")
 {
     const std::vector<std::string> expected {
         "level_bursts",
-        "sustained_notes", "chromatic_scale", "major_scale_legato", "vibrato", "glide", "repeated_same_pitch",
+        "sustained_notes", "chromatic_scale", "major_scale_legato", "vibrato", "wide_vibrato", "wide_vibrato_buildup",
+        "wide_vibrato_legato", "glide", "repeated_same_pitch",
         "weak_fundamental", "dynamics", "noisy_20db_snr", "voice_formants", "low_male_range", "high_range",
         "fast_16ths_legato", "fast_16ths_detached", "soft_rearticulation", "consonant_onsets", "pitch_drift",
         "tremolo_vibrato", "scoop_ups", "unsteady_sustained", "unsteady_melody_detached", "unsteady_melody_legato",
@@ -29,7 +30,7 @@ TEST_CASE ("support/Scenarios: catalogue")
     };
     REQUIRE (scenarioNames() == expected);
     REQUIRE (scenarioNames (ScenarioCategory::Trigger).size() == 1);
-    REQUIRE (scenarioNames (ScenarioCategory::Melody).size() == 26);
+    REQUIRE (scenarioNames (ScenarioCategory::Melody).size() == 29);
     REQUIRE (scenarioNames (ScenarioCategory::Beatbox).size() == 17);
     REQUIRE (scenarioCatalogue().size() == expected.size());
     REQUIRE (hasScenario ("glide"));

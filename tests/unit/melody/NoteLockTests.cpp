@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <numbers>
 #include <set>
+#include <string>
 #include <vector>
 
 using namespace m2m;
@@ -284,6 +286,76 @@ TEST_CASE ("Note lock: wide vibrato gives one note, never a ping-pong", "[melody
     CHECK (v.firstOnTime() - hop <= static_cast<std::int64_t> (0.075 * sr) + hop);
 }
 
+TEST_CASE ("Note lock: very wide fast vibrato gives exactly one note at any start phase", "[melody][lock][vibrato]")
+{
+    // +-50..100 cents at 5.5..8 Hz at full depth from the very first frame,
+    // starting at 16 phases (the onset can land on a peak, a trough or a
+    // zero crossing): exactly one note. The first settled window is a peak
+    // or trough (it cannot be told from the end of a scoop without waiting),
+    // so the note may be the one next to the centre.
+    int centreNotes = 0, runs = 0;
+    for (double cents : { 50.0, 60.0, 70.0, 85.0, 100.0 })
+        for (double rate : { 5.5, 7.0, 8.0 })
+            for (int k = 0; k < 16; ++k)
+            {
+                const double phase = k * std::numbers::pi / 8.0;
+                Recorder r;
+                r.track (1500.0, [&] (double ms)
+                         { return 67.0 + cents / 100.0 * std::sin (2.0 * std::numbers::pi * rate * ms / 1000.0 + phase); });
+                r.flush();
+                CAPTURE (cents, rate, k);
+                CHECK (r.invariants());
+                REQUIRE (r.ons().size() == 1);
+                CHECK (std::abs (r.ons()[0] - 67) <= 1);
+                centreNotes += r.ons()[0] == 67 ? 1 : 0;
+                ++runs;
+                // No later than the first peak or trough after the settle window.
+                CHECK (r.firstOnTime() <= static_cast<std::int64_t> ((0.015 + 0.5 / rate + 0.01) * sr));
+            }
+    std::printf ("[wide vibrato from the first frame] centre note in %d of %d runs\n", centreNotes, runs);
+}
+
+TEST_CASE ("Note lock: wide vibrato that builds up after the onset gives the centre note", "[melody][lock][vibrato]")
+{
+    // The usual case: the vibrato's depth grows over the first 200 ms.
+    for (double cents : { 70.0, 85.0, 100.0 })
+        for (double rate : { 5.5, 7.0, 8.0 })
+            for (int k = 0; k < 8; ++k)
+            {
+                const double phase = k * std::numbers::pi / 4.0;
+                Recorder r;
+                r.track (1500.0, [&] (double ms)
+                         {
+                             const double depth = cents / 100.0 * std::min (1.0, ms / 200.0);
+                             return 67.0 + depth * std::sin (2.0 * std::numbers::pi * rate * ms / 1000.0 + phase);
+                         });
+                r.flush();
+                CAPTURE (cents, rate, k);
+                CHECK (r.ons() == std::vector<int> { 67 });
+            }
+}
+
+TEST_CASE ("Note lock: wide vibrato still lets legato leaps through, and only those", "[melody][lock][vibrato]")
+{
+    // +-80 cents at 6.5 Hz, continuous across whole-tone and minor-third steps.
+    const int notes[] = { 60, 62, 65, 67, 64, 62, 59, 62 };
+    for (int k = 0; k < 4; ++k)
+    {
+        const double phase = k * std::numbers::pi / 2.0;
+        Recorder r;
+        r.track (8 * 600.0, [&] (double ms)
+                 {
+                     const int idx = std::min (7, static_cast<int> (ms / 600.0));
+                     const double depth = 0.8 * std::min (1.0, ms / 200.0); // builds up on the first note
+                     return notes[idx] + depth * std::sin (2.0 * std::numbers::pi * 6.5 * ms / 1000.0 + phase);
+                 });
+        r.flush();
+        CAPTURE (k);
+        CHECK (r.invariants());
+        CHECK (r.ons() == std::vector<int> (std::begin (notes), std::end (notes)));
+    }
+}
+
 TEST_CASE ("Note lock: invariants hold for random input", "[melody][lock]")
 {
     melodytest::Rng rng (77);
@@ -366,6 +438,34 @@ TEST_CASE ("MelodyEngine Lock: unsteady singer gives exactly the intended notes"
         CHECK (monophonicInvariantsHold (lock));
         CHECK (noteOns (lock) == truth);
         CHECK (noteOns (freeMode) != truth); // what the user reported
+    }
+}
+
+TEST_CASE ("MelodyEngine Lock: wide vibrato gives one note per sung note", "[melody][lock][vibrato]")
+{
+    for (const char* name : { "wide_vibrato", "wide_vibrato_buildup", "wide_vibrato_legato" })
+    {
+        const auto sc = test::makeScenario (name, sr);
+        REQUIRE (sc.has_value());
+        std::vector<int> truth;
+        for (const auto& n : sc->notes)
+            truth.push_back (n.midiNote);
+        const auto lock = runEngineOn (sc->audio, lockEngineParams(), 256);
+        const auto ons = noteOns (lock);
+        CAPTURE (name);
+        CHECK (monophonicInvariantsHold (lock));
+        REQUIRE (ons.size() == truth.size());
+        if (std::string (name) == "wide_vibrato")
+        {
+            // Full depth from the first frame: the note is chosen at the first
+            // peak or trough, so it may be the one next to the sung note.
+            for (std::size_t i = 0; i < truth.size(); ++i)
+                CHECK (std::abs (ons[i] - truth[i]) <= 1);
+        }
+        else
+        {
+            CHECK (ons == truth);
+        }
     }
 }
 

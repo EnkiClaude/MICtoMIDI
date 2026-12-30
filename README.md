@@ -43,7 +43,14 @@ yet tried by many people: please send a take when something goes wrong
   no installer yet. The standalone app needs loopMIDI on Windows (no
   virtual MIDI ports there); the VST3 does not.
 - Accuracy is measured on every change by an offline harness (`m2m-cli`) with
-  44 synthetic scenarios (26 melody, 17 beatbox, 1 trigger) and a CI regression gate; see [docs/m2m-cli.md](docs/m2m-cli.md).
+  47 synthetic scenarios (29 melody, 17 beatbox, 1 trigger) and a CI regression gate; see [docs/m2m-cli.md](docs/m2m-cli.md).
+- **Known limitations (Melody):** with *Follow pitch*, wide vibrato
+  (±70 cents or more) alternates between neighbouring notes by design (use
+  Note lock). In Note lock, wide vibrato gives one note per syllable, but
+  when the vibrato is at full depth from the very first moment of a note,
+  the note is chosen at its first peak or trough and can be the one next to
+  the sung note (pitch bend still follows the voice); vibrato that builds
+  up after the onset, the usual case, gets the right note.
 
 **In Ableton Live, use the standalone app for now.** It is confirmed to work
 on a real Mac. In the first real test (before the installer existed) the

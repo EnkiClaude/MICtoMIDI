@@ -216,9 +216,14 @@ plugin parameter `mel_follow`). Rules (`NoteTracker`, "Note lock"):
   frames are flat (trimmed spread <= 60 cents and least-squares slope <= 4.5
   semitones/s), then sends the snapped median of that window. A scoop or
   fall into the note moves at 10-25 semitones/s, so it delays the note-on
-  instead of choosing the wrong note. If the pitch never settles (wide
-  vibrato from the first moment) the note is chosen 60 ms after the window
-  filled, from the median of the newer half since the onset.
+  instead of choosing the wrong note. If the pitch never settles the note
+  is chosen 60 ms after the window filled, from the median of the newer
+  half since the onset. On vibrato at full depth from the first moment the
+  first settled window is a peak or trough (it looks like the end of a
+  scoop until the pitch turns back), so the note can be the neighbour of
+  the sung one (`wide_vibrato`, known limitation); waiting for the turn
+  would delay every scooped note. Vibrato that builds up after the onset
+  gets the centre note (`wide_vibrato_buildup`).
 - **Holding.** While a note sounds, pitch movement never changes it.
 - **Ending / next note.** Release (level or confidence gone, as in Free) or
   a re-articulation (amplitude re-onset, retrigger rule as in Free). Lock
@@ -239,6 +244,22 @@ plugin parameter `mel_follow`). Rules (`NoteTracker`, "Note lock"):
   behaves like a smarter Free mode and a wobble of a semitone would change
   the note). 1.2 keeps the rule simple to explain: "a semitone needs a new
   syllable, a whole tone does not".
+- **Vibrato** (`VibratoTracker`): peaks and troughs found with a 15 cent
+  hysteresis; vibrato is present when the last three are 40-125 ms apart
+  (4-12.5 Hz) with a 60-250 cent swing (extent ±30-125 cents; a wider
+  swing is a step). While it is present the leap reference is its centre
+  ((e0 + 2 e1 + e2) / 4), the leap band is at least extent + 20 cents, and
+  a leap's new note is chosen from the new centre: pitch minus the vibrato
+  carried on from its last peak/trough (phase model) when that is clearly
+  inside one note, else once every pitch since the leap pins the centre
+  (within one extent) to one note, at most 120 ms after the leap test. A
+  note chosen at the end of an approach whose pitch then turns back within
+  160 ms (a vibrato peak, not a scoop's end) keeps the note and moves the
+  reference to the swing's midpoint; without that, wide vibrato flipped
+  between the two neighbours (`wide_vibrato`: 428 false triggers/min
+  before, 0 after). A re-articulation inside running vibrato takes the
+  centre's note. Notes without vibrato are unaffected (every other
+  scenario's metrics are identical).
 - **Latency.** `latencySamples()` = detection + max(lockSettleMs + one
   median frame, attack window) + one hop: 23.4 ms at the defaults (Free:
   18.4 ms). A scooped note comes later than that (until the pitch settles,
@@ -427,7 +448,7 @@ default to 48 kHz.
 | category | scenarios |
 |----------|-----------|
 | trigger  | `level_bursts` (440 Hz bursts, truth note 60) |
-| melody   | `sustained_notes`, `chromatic_scale`, `major_scale_legato`, `vibrato`, `glide`, `repeated_same_pitch`, `weak_fundamental`, `dynamics`, `noisy_20db_snr`, `voice_formants`, `low_male_range`, `high_range`, `fast_16ths_legato`, `fast_16ths_detached`, `soft_rearticulation`, `consonant_onsets`, `pitch_drift`, `tremolo_vibrato`, `scoop_ups`, `unsteady_sustained`, `unsteady_melody_detached`, `unsteady_melody_legato`, `hum_50hz`, `hum_60hz`, `silence`, `noise_only` |
+| melody   | `sustained_notes`, `chromatic_scale`, `major_scale_legato`, `vibrato`, `glide`, `repeated_same_pitch`, `weak_fundamental`, `dynamics`, `noisy_20db_snr`, `voice_formants`, `low_male_range`, `high_range`, `fast_16ths_legato`, `fast_16ths_detached`, `soft_rearticulation`, `consonant_onsets`, `pitch_drift`, `tremolo_vibrato`, `wide_vibrato`, `wide_vibrato_buildup`, `wide_vibrato_legato`, `scoop_ups`, `unsteady_sustained`, `unsteady_melody_detached`, `unsteady_melody_legato`, `hum_50hz`, `hum_60hz`, `silence`, `noise_only` |
 | beatbox  | `kick_only`, `snare_only`, `closed_hat_only`, `open_hat_only`, `clap_only`, `basic_beat_120bpm`, `fast_hats_16ths`, `beat_dynamics`, `beat_noise_floor`, `fast_16ths_200bpm`, `flams_50ms`, `voice_kick_only`, `voice_snare_only`, `voice_closed_hat_only`, `voice_open_hat_only`, `voice_clap_only`, `voice_beat_100bpm` |
 
 `m2m-cli scenarios` describes each one. The harder melody scenarios use
